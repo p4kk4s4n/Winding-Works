@@ -87,8 +87,12 @@ export const SkillCheckOverlay: React.FC = () => {
 
   return (
     <div
-      onClick={triggerHit}
-      className="absolute inset-0 flex items-center justify-center bg-black/20 backdrop-blur-[1px] cursor-pointer z-30"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        triggerHit();
+      }}
+      className="absolute inset-0 flex items-center justify-center bg-black/25 backdrop-blur-[1px] cursor-pointer z-30 touch-none"
     >
       <div className="relative flex flex-col items-center">
         <svg width="160" height="160" viewBox="0 0 160 160" className="-rotate-90">
@@ -132,9 +136,17 @@ export const SkillCheckOverlay: React.FC = () => {
           <div className="w-1 h-16 bg-rose-500 rounded-full -translate-y-7 shadow-[0_0_8px_#f43f5e]" />
         </div>
 
-        <div className="mt-2 px-4 py-1 rounded-full bg-black/75 border border-amber-400/40 text-xs font-bold text-amber-100">
-          Press <kbd className="px-1.5 py-0.5 rounded bg-amber-500 text-black">SPACE</kbd> or Tap!
-        </div>
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            triggerHit();
+          }}
+          className="mt-3 px-8 py-3 rounded-full bg-amber-500 active:bg-amber-300 border-2 border-amber-200 text-sm font-black text-[#1b120d] shadow-2xl"
+        >
+          TAP! <span className="hidden sm:inline font-bold opacity-80">(or SPACE)</span>
+        </button>
       </div>
     </div>
   );

@@ -22,6 +22,7 @@ interface WorkshopLevelProps {
   steamZones: SteamZoneState[];
   decoys: DecoyState[];
   vexHighlighted: boolean;
+  performanceMode?: boolean;
 }
 
 export const WorkshopLevel: React.FC<WorkshopLevelProps> = ({
@@ -33,6 +34,7 @@ export const WorkshopLevel: React.FC<WorkshopLevelProps> = ({
   steamZones,
   decoys,
   vexHighlighted,
+  performanceMode = false,
 }) => {
   const { width, height, tileSize, grid, liftBounds, obstacles } = layout;
 
@@ -160,7 +162,12 @@ export const WorkshopLevel: React.FC<WorkshopLevelProps> = ({
 
       {/* Dynamo Cores */}
       {cores.map((core) => (
-        <DynamoCoreMesh key={core.id} core={core} vexHighlighted={vexHighlighted} />
+        <DynamoCoreMesh
+          key={core.id}
+          core={core}
+          vexHighlighted={vexHighlighted}
+          performanceMode={performanceMode}
+        />
       ))}
 
       {/* Research Capsules */}
@@ -453,7 +460,8 @@ const LiftGateDoor: React.FC<{ side: -1 | 1; open: boolean; halfWidth: number }>
 const DynamoCoreMesh: React.FC<{
   core: DynamoCoreState;
   vexHighlighted: boolean;
-}> = ({ core, vexHighlighted }) => {
+  performanceMode: boolean;
+}> = ({ core, vexHighlighted, performanceMode }) => {
   const gearRef = useRef<THREE.Mesh>(null);
   const beaconRef = useRef<THREE.Mesh>(null);
 
@@ -493,12 +501,14 @@ const DynamoCoreMesh: React.FC<{
         <ringGeometry args={[0.85, 1.02, 32, 1, 0, (core.progress / 100) * Math.PI * 2]} />
         <meshBasicMaterial color={core.completed ? '#34d399' : '#fbbf24'} />
       </mesh>
-      <pointLight
-        position={[0, 1.5, 0]}
-        color={color}
-        intensity={core.completed ? 4.5 : 3}
-        distance={8}
-      />
+      {!performanceMode && (
+        <pointLight
+          position={[0, 1.5, 0]}
+          color={color}
+          intensity={core.completed ? 4.5 : 3}
+          distance={8}
+        />
+      )}
       {vexHighlighted && !core.completed && (
         <mesh ref={beaconRef} position={[0, 2.6, 0]}>
           <octahedronGeometry args={[0.25, 0]} />

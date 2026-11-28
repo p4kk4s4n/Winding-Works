@@ -1001,11 +1001,10 @@ export const CharacterMesh: React.FC<CharacterMeshProps> = ({
           <group position={[0, 0.22, 0]}>
             <mesh position={[0, 0.28, 0]} castShadow>
               <sphereGeometry args={[0.22, 20, 18]} />
-              <meshPhysicalMaterial
+              <meshStandardMaterial
                 color="#fff3d1"
-                transmission={0.38}
                 transparent
-                opacity={0.9}
+                opacity={0.78}
                 roughness={0.22}
                 emissive="#ffbe4f"
                 emissiveIntensity={lumaGlow ? 1.55 : 0.45}

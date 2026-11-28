@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Heart,
   Lock,
@@ -20,7 +22,7 @@ import {
   TRINKET_LIST,
 } from '../../../../shared/gameData';
 import type { EnemyType } from '../../../../shared/types';
-import { useGameStore } from '../../store/useGameStore';
+import { isTouchLayoutActive, useGameStore } from '../../store/useGameStore';
 
 export const LobbyHUD: React.FC = () => {
   const snapshot = useGameStore((s) => s.snapshot);
@@ -36,9 +38,33 @@ export const LobbyHUD: React.FC = () => {
   const muted = useGameStore((s) => s.muted);
   const toggleMute = useGameStore((s) => s.toggleMute);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
+  const touchControlsMode = useGameStore((s) => s.touchControlsMode);
+  const detectedTouch = useGameStore((s) => s.detectedTouch);
+  const drawerOpen = useGameStore((s) => s.lobbyDrawerOpen);
+  const setDrawerOpen = useGameStore((s) => s.setLobbyDrawerOpen);
 
+  const touchActive = isTouchLayoutActive(touchControlsMode, detectedTouch);
+  const [isSmallScreen, setIsSmallScreen] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 768
+  );
   const [tab, setTab] = useState<'chars' | 'trinkets' | 'research'>('chars');
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onResize = () => setIsSmallScreen(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const mobileMode = touchActive || isSmallScreen;
+
+  useEffect(() => {
+    if (mobileMode) {
+      setDrawerOpen(false);
+    } else {
+      setDrawerOpen(true);
+    }
+  }, [mobileMode, setDrawerOpen]);
 
   if (!snapshot) return null;
   const me = snapshot.players.find((p) => p.id === myId);
@@ -52,26 +78,26 @@ export const LobbyHUD: React.FC = () => {
   };
 
   return (
-    <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3 sm:p-4">
+    <div className="pointer-events-none safe-inset absolute inset-0 flex flex-col justify-between p-2.5 sm:p-4 z-20">
       {/* Top Bar: Lobby Status, Lift Countdown & Controls */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="pointer-events-auto rounded-2xl bg-[#1a1310]/88 border border-amber-500/35 px-4 py-2.5 backdrop-blur-md shadow-xl">
-          <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
+        <div className="pointer-events-auto rounded-2xl bg-[#1a1310]/88 border border-amber-500/35 px-3 py-2 sm:px-4 sm:py-2.5 backdrop-blur-md shadow-xl">
+          <div className="flex items-center gap-2 sm:gap-3">
             <div>
-              <div className="text-xs uppercase tracking-wider text-amber-300/80 font-semibold">
+              <div className="text-[10px] sm:text-xs uppercase tracking-wider text-amber-300/80 font-semibold">
                 Workshop Hub Lobby
               </div>
-              <div className="text-sm font-bold text-amber-50">
-                Step into the Brass Service Lift to start!
+              <div className="text-xs sm:text-sm font-bold text-amber-50">
+                Walk into the Brass Service Lift to start!
               </div>
             </div>
             {snapshot.liftCountdown !== null && (
-              <div className="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400 text-emerald-200 font-black text-sm animate-pulse">
-                Lift Departing: {Math.ceil(snapshot.liftCountdown)}s
+              <div className="px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400 text-emerald-200 font-black text-xs sm:text-sm animate-pulse">
+                Lift: {Math.ceil(snapshot.liftCountdown)}s
               </div>
             )}
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-amber-200/80">
+          <div className="mt-1 flex flex-wrap items-center gap-2.5 sm:gap-3 text-[11px] sm:text-xs text-amber-200/80">
             <span>
               Players:{' '}
               <strong className="text-amber-100">
@@ -79,19 +105,19 @@ export const LobbyHUD: React.FC = () => {
               </strong>
             </span>
             <span>
-              Spark Shards:{' '}
+              Shards:{' '}
               <strong className="text-amber-300">{progression.sparkShards}</strong>
             </span>
             <span>
-              Deepest Floor:{' '}
+              Best Floor:{' '}
               <strong className="text-emerald-300">{progression.deepestFloor}</strong>
             </span>
           </div>
         </div>
 
         {/* Right Top: QR LAN Join Card + Audio/Settings */}
-        <div className="pointer-events-auto flex items-start gap-2">
-          <div className="hidden sm:flex items-center gap-3 rounded-2xl bg-[#1a1310]/90 border border-amber-500/35 p-2.5 backdrop-blur-md shadow-xl">
+        <div className="pointer-events-auto flex items-start gap-1.5 sm:gap-2">
+          <div className="hidden lg:flex items-center gap-3 rounded-2xl bg-[#1a1310]/90 border border-amber-500/35 p-2.5 backdrop-blur-md shadow-xl">
             <div className="p-1.5 bg-white rounded-xl">
               <QRCodeSVG value={lanUrl} size={68} />
             </div>
@@ -117,244 +143,278 @@ export const LobbyHUD: React.FC = () => {
             className="p-2.5 rounded-xl bg-[#1a1310]/90 border border-amber-500/35 text-amber-200 hover:bg-amber-500/20"
             title={muted ? 'Unmute' : 'Mute'}
           >
-            {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            {muted ? <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" /> : <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />}
           </button>
           <button
             onClick={() => setSettingsOpen(true)}
             className="p-2.5 rounded-xl bg-[#1a1310]/90 border border-amber-500/35 text-amber-200 hover:bg-amber-500/20"
             title="Settings & Updates"
           >
-            <Settings className="w-5 h-5" />
+            <Settings className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
         </div>
       </div>
 
-      {/* Bottom Dock: Character Picker, Trinkets, Research & AI Bots */}
-      <div className="pointer-events-auto max-w-4xl w-full mx-auto rounded-2xl bg-[#1a1310]/90 border border-amber-500/35 backdrop-blur-md shadow-2xl p-3">
-        {/* Tabs + Bot Toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-500/20">
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setTab('chars')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                tab === 'chars'
-                  ? 'bg-amber-500 text-[#1b120d]'
-                  : 'bg-black/30 text-amber-200 hover:bg-black/50'
-              }`}
-            >
-              Keepsakes (8)
-            </button>
-            <button
-              onClick={() => setTab('trinkets')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                tab === 'trinkets'
-                  ? 'bg-amber-500 text-[#1b120d]'
-                  : 'bg-black/30 text-amber-200 hover:bg-black/50'
-              }`}
-            >
-              Trinkets ({equippedTrinkets.length}/2)
-            </button>
-            <button
-              onClick={() => setTab('research')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                tab === 'research'
-                  ? 'bg-amber-500 text-[#1b120d]'
-                  : 'bg-black/30 text-amber-200 hover:bg-black/50'
-              }`}
-            >
-              Unraveled Research
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1 text-amber-200/80">
-              <Bot className="w-3.5 h-3.5 text-amber-400" /> AI Bots:
-            </span>
-            {[0, 1, 2, 3].map((n) => (
+      {/* Bottom Dock: Collapsible Pill on Mobile/Tablet, Full Panel on Desktop or when Expanded */}
+      {mobileMode && !drawerOpen ? (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto self-center mb-1"
+        >
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-[#1a1310]/92 border border-amber-400/50 text-amber-100 font-bold text-xs shadow-2xl backdrop-blur-md active:scale-95 transition"
+          >
+            <img
+              src={`./portraits/${selectedChar.id}.jpg`}
+              alt={selectedChar.name}
+              className="w-7 h-7 rounded-lg object-cover border border-amber-400/50"
+            />
+            <span>Keepsakes &amp; Bots • {selectedChar.name}</span>
+            <ChevronUp className="w-4 h-4 text-amber-400" />
+          </button>
+        </div>
+      ) : (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto max-w-4xl w-full mx-auto rounded-2xl bg-[#1a1310]/92 border border-amber-500/35 backdrop-blur-md shadow-2xl p-3 max-h-[54dvh] overflow-y-auto touch-pan-y"
+        >
+          {/* Tabs + Bot Toggle + Mobile Collapse */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-500/20">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
-                key={n}
-                onClick={() => setBots(n)}
-                className={`w-7 h-7 rounded-lg font-bold transition ${
-                  snapshot.botCount === n
-                    ? 'bg-emerald-500 text-black'
-                    : 'bg-black/40 text-amber-200 hover:bg-black/60'
+                onClick={() => setTab('chars')}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                  tab === 'chars'
+                    ? 'bg-amber-500 text-[#1b120d]'
+                    : 'bg-black/30 text-amber-200 hover:bg-black/50'
                 }`}
               >
-                {n}
+                Keepsakes (8)
               </button>
-            ))}
-          </div>
-        </div>
+              <button
+                onClick={() => setTab('trinkets')}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                  tab === 'trinkets'
+                    ? 'bg-amber-500 text-[#1b120d]'
+                    : 'bg-black/30 text-amber-200 hover:bg-black/50'
+                }`}
+              >
+                Trinkets ({equippedTrinkets.length}/2)
+              </button>
+              <button
+                onClick={() => setTab('research')}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                  tab === 'research'
+                    ? 'bg-amber-500 text-[#1b120d]'
+                    : 'bg-black/30 text-amber-200 hover:bg-black/50'
+                }`}
+              >
+                Research
+              </button>
+            </div>
 
-        {tab === 'chars' && (
-          <div className="mt-2.5 grid grid-cols-1 md:grid-cols-12 gap-3">
-            {/* 8 Keepsakes Grid */}
-            <div className="md:col-span-7 grid grid-cols-4 gap-1.5">
-              {CHARACTER_LIST.map((char) => {
-                const active = selectedChar.id === char.id;
-                return (
-                  <button
-                    key={char.id}
-                    onClick={() => setCharacter(char.id)}
-                    className={`p-1.5 rounded-xl border text-left transition flex items-center gap-2 ${
-                      active
-                        ? 'border-amber-400 bg-amber-500/20 shadow-inner'
-                        : 'border-amber-500/20 bg-black/30 hover:bg-black/45'
-                    }`}
-                  >
-                    <img
-                      src={`./portraits/${char.id}.jpg`}
-                      alt={char.name}
-                      className="w-10 h-10 rounded-lg object-cover shrink-0 border border-amber-400/30"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-bold text-amber-100 truncate">
-                          {char.name}
-                        </span>
-                        <span className="text-[10px] text-rose-300 font-bold flex items-center gap-0.5 shrink-0">
-                          {char.hearts}
-                          <Heart className="w-2.5 h-2.5 fill-rose-400 text-rose-400" />
-                        </span>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1 text-amber-200/80">
+                <Bot className="w-3.5 h-3.5 text-amber-400" /> Bots:
+              </span>
+              {[0, 1, 2, 3].map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setBots(n)}
+                  className={`w-7 h-7 rounded-lg font-bold transition ${
+                    snapshot.botCount === n
+                      ? 'bg-emerald-500 text-black'
+                      : 'bg-black/40 text-amber-200 hover:bg-black/60'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+              {mobileMode && (
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  className="ml-1 px-2.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold inline-flex items-center gap-1"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                  Hide
+                </button>
+              )}
+            </div>
+          </div>
+
+          {tab === 'chars' && (
+            <div className="mt-2.5 grid grid-cols-1 md:grid-cols-12 gap-3">
+              {/* 8 Keepsakes Grid */}
+              <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {CHARACTER_LIST.map((char) => {
+                  const active = selectedChar.id === char.id;
+                  return (
+                    <button
+                      key={char.id}
+                      onClick={() => setCharacter(char.id)}
+                      className={`p-1.5 rounded-xl border text-left transition flex items-center gap-2 ${
+                        active
+                          ? 'border-amber-400 bg-amber-500/20 shadow-inner'
+                          : 'border-amber-500/20 bg-black/30 hover:bg-black/45'
+                      }`}
+                    >
+                      <img
+                        src={`./portraits/${char.id}.jpg`}
+                        alt={char.name}
+                        className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg object-cover shrink-0 border border-amber-400/30"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-bold text-amber-100 truncate">
+                            {char.name}
+                          </span>
+                          <span className="text-[10px] text-rose-300 font-bold flex items-center gap-0.5 shrink-0">
+                            {char.hearts}
+                            <Heart className="w-2.5 h-2.5 fill-rose-400 text-rose-400" />
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-amber-200/60 truncate">
+                          {char.abilityName}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-amber-200/60 truncate">
-                        {char.abilityName}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Selected Character Stats & Ability Card */}
+              <div className="md:col-span-5 rounded-xl bg-black/35 border border-amber-500/25 p-2.5 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={`./portraits/${selectedChar.id}.jpg`}
+                        alt={selectedChar.name}
+                        className="w-11 h-11 rounded-xl object-cover shrink-0 border border-amber-400/45 shadow"
+                      />
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-black text-amber-100 truncate">
+                          {selectedChar.name}
+                        </h3>
+                        <div className="text-[11px] text-amber-300/80 truncate">
+                          {selectedChar.subtitle}
+                        </div>
                       </div>
                     </div>
-                  </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {Array.from({ length: selectedChar.hearts }).map((_, i) => (
+                        <Heart key={i} className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="mt-2 grid grid-cols-5 gap-1 text-[10px] text-amber-200/85">
+                    <StatPill label="Skill" val={selectedChar.stars.skill} />
+                    <StatPill label="Speed" val={selectedChar.stars.speed} />
+                    <StatPill label="Stam" val={selectedChar.stars.stamina} />
+                    <StatPill label="Stealth" val={selectedChar.stars.stealth} />
+                    <StatPill label="Extract" val={selectedChar.stars.extract} />
+                  </div>
+                </div>
+
+                <div className="mt-2 pt-2 border-t border-amber-500/15 text-[11px] text-amber-100/90">
+                  <span className="font-bold text-amber-300">{selectedChar.abilityName}:</span>{' '}
+                  {selectedChar.abilityDescription}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'trinkets' && (
+            <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-1">
+              {TRINKET_LIST.map((trinket) => {
+                const unlocked = progression.unlockedTrinkets.includes(trinket.id);
+                const equipped = equippedTrinkets.includes(trinket.id);
+                return (
+                  <div
+                    key={trinket.id}
+                    className={`p-2 rounded-xl border text-left flex flex-col justify-between ${
+                      equipped
+                        ? 'border-emerald-400 bg-emerald-500/15'
+                        : 'border-amber-500/20 bg-black/35'
+                    }`}
+                  >
+                    <div>
+                      <div className="text-xs font-bold text-amber-100">{trinket.name}</div>
+                      <div className="text-[10px] text-amber-200/70 mt-0.5 leading-tight">
+                        {trinket.description}
+                      </div>
+                    </div>
+                    <div className="mt-2">
+                      {unlocked ? (
+                        <button
+                          onClick={() => toggleTrinket(trinket.id)}
+                          className={`w-full py-1 rounded-lg text-[11px] font-bold ${
+                            equipped
+                              ? 'bg-emerald-500 text-black'
+                              : 'bg-amber-500/25 hover:bg-amber-500/40 text-amber-100'
+                          }`}
+                        >
+                          {equipped ? 'Equipped' : 'Equip'}
+                        </button>
+                      ) : (
+                        <button
+                          disabled={progression.sparkShards < trinket.cost}
+                          onClick={() => unlockTrinket(trinket.id)}
+                          className="w-full py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/35 disabled:opacity-40 text-amber-200 inline-flex items-center justify-center gap-1"
+                        >
+                          <Lock className="w-3 h-3" />
+                          <Sparkles className="w-3 h-3 text-amber-300" />
+                          {trinket.cost} Shards
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 );
               })}
             </div>
+          )}
 
-            {/* Selected Character Stats & Ability Card */}
-            <div className="md:col-span-5 rounded-xl bg-black/35 border border-amber-500/25 p-2.5 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
+          {tab === 'research' && (
+            <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(['jack', 'hound', 'marionette'] as EnemyType[]).map((type) => {
+                const arch = ENEMY_ARCHETYPES[type];
+                const pct = progression.research[type] ?? 0;
+                return (
+                  <div
+                    key={type}
+                    className="p-2.5 rounded-xl bg-black/35 border border-amber-500/20 flex items-start gap-2.5"
+                  >
                     <img
-                      src={`./portraits/${selectedChar.id}.jpg`}
-                      alt={selectedChar.name}
-                      className="w-11 h-11 rounded-xl object-cover shrink-0 border border-amber-400/45 shadow"
+                      src={`./enemies/${type}.jpg`}
+                      alt={arch.name}
+                      className="w-12 h-12 rounded-lg object-cover shrink-0 border border-rose-400/35"
                     />
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-black text-amber-100 truncate">
-                        {selectedChar.name}
-                      </h3>
-                      <div className="text-[11px] text-amber-300/80 truncate">
-                        {selectedChar.subtitle}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1 text-xs font-bold text-amber-100">
+                        <span className="truncate">{arch.name}</span>
+                        <span className="text-sky-300 shrink-0">{pct}%</span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 rounded-full bg-black/60 overflow-hidden">
+                        <div
+                          className="h-full bg-sky-400 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="mt-1.5 text-[10px] text-amber-200/70 leading-tight">
+                        {arch.description}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    {Array.from({ length: selectedChar.hearts }).map((_, i) => (
-                      <Heart key={i} className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
-                    ))}
-                  </div>
-                </div>
-
-                <div className="mt-2 grid grid-cols-5 gap-1 text-[10px] text-amber-200/85">
-                  <StatPill label="Skill" val={selectedChar.stars.skill} />
-                  <StatPill label="Speed" val={selectedChar.stars.speed} />
-                  <StatPill label="Stam" val={selectedChar.stars.stamina} />
-                  <StatPill label="Stealth" val={selectedChar.stars.stealth} />
-                  <StatPill label="Extract" val={selectedChar.stars.extract} />
-                </div>
-              </div>
-
-              <div className="mt-2 pt-2 border-t border-amber-500/15 text-[11px] text-amber-100/90">
-                <span className="font-bold text-amber-300">{selectedChar.abilityName}:</span>{' '}
-                {selectedChar.abilityDescription}
-              </div>
+                );
+              })}
             </div>
-          </div>
-        )}
-
-        {tab === 'trinkets' && (
-          <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-1">
-            {TRINKET_LIST.map((trinket) => {
-              const unlocked = progression.unlockedTrinkets.includes(trinket.id);
-              const equipped = equippedTrinkets.includes(trinket.id);
-              return (
-                <div
-                  key={trinket.id}
-                  className={`p-2 rounded-xl border text-left flex flex-col justify-between ${
-                    equipped
-                      ? 'border-emerald-400 bg-emerald-500/15'
-                      : 'border-amber-500/20 bg-black/35'
-                  }`}
-                >
-                  <div>
-                    <div className="text-xs font-bold text-amber-100">{trinket.name}</div>
-                    <div className="text-[10px] text-amber-200/70 mt-0.5 leading-tight">
-                      {trinket.description}
-                    </div>
-                  </div>
-                  <div className="mt-2">
-                    {unlocked ? (
-                      <button
-                        onClick={() => toggleTrinket(trinket.id)}
-                        className={`w-full py-1 rounded-lg text-[11px] font-bold ${
-                          equipped
-                            ? 'bg-emerald-500 text-black'
-                            : 'bg-amber-500/25 hover:bg-amber-500/40 text-amber-100'
-                        }`}
-                      >
-                        {equipped ? 'Equipped' : 'Equip'}
-                      </button>
-                    ) : (
-                      <button
-                        disabled={progression.sparkShards < trinket.cost}
-                        onClick={() => unlockTrinket(trinket.id)}
-                        className="w-full py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/35 disabled:opacity-40 text-amber-200 inline-flex items-center justify-center gap-1"
-                      >
-                        <Lock className="w-3 h-3" />
-                        <Sparkles className="w-3 h-3 text-amber-300" />
-                        {trinket.cost} Shards
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {tab === 'research' && (
-          <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {(['jack', 'hound', 'marionette'] as EnemyType[]).map((type) => {
-              const arch = ENEMY_ARCHETYPES[type];
-              const pct = progression.research[type] ?? 0;
-              return (
-                <div
-                  key={type}
-                  className="p-2.5 rounded-xl bg-black/35 border border-amber-500/20 flex items-start gap-2.5"
-                >
-                  <img
-                    src={`./enemies/${type}.jpg`}
-                    alt={arch.name}
-                    className="w-12 h-12 rounded-lg object-cover shrink-0 border border-rose-400/35"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1 text-xs font-bold text-amber-100">
-                      <span className="truncate">{arch.name}</span>
-                      <span className="text-sky-300 shrink-0">{pct}%</span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 rounded-full bg-black/60 overflow-hidden">
-                      <div
-                        className="h-full bg-sky-400 transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <div className="mt-1.5 text-[10px] text-amber-200/70 leading-tight">
-                      {arch.description}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

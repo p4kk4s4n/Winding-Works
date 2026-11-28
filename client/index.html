@@ -4,8 +4,10 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#1a1310" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/jpeg" href="./portraits/pip.jpg" />
@@ -13,7 +15,94 @@
     <title>Winding Works — Co-Op Toy Workshop Survival</title>
   </head>
   <body class="bg-[#120e0d] text-[#f5ead6] overflow-hidden select-none">
-    <div id="root"></div>
+    <div id="root">
+      <div
+        id="boot-splash"
+        style="display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100dvh;padding:24px;text-align:center;background:radial-gradient(circle at top,#33241c 0%,#15100e 70%);color:#f5ead6;font-family:system-ui,-apple-system,sans-serif;"
+      >
+        <div style="font-size:28px;font-weight:900;letter-spacing:-0.02em;color:#fef3c7;">
+          Winding Works
+        </div>
+        <div id="boot-status" style="margin-top:8px;font-size:14px;color:#fcd34d;opacity:0.85;">
+          Loading Workshop...
+        </div>
+        <div
+          id="boot-error-box"
+          style="display:none;margin-top:16px;max-width:420px;padding:16px;border-radius:16px;background:rgba(30,23,20,0.95);border:1px solid rgba(244,63,94,0.5);color:#fecdd3;font-size:13px;"
+        >
+          <div style="font-weight:800;margin-bottom:6px;">Startup Recovery</div>
+          <div id="boot-error-msg" style="word-break:break-word;margin-bottom:12px;"></div>
+          <button
+            id="boot-reset-btn"
+            type="button"
+            style="padding:10px 16px;border-radius:10px;border:none;background:#f59e0b;color:#1b120d;font-weight:800;cursor:pointer;"
+          >
+            Clear Cache &amp; Reload
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var resetApp = function () {
+          try {
+            var p = [];
+            if (window.navigator && navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+              p.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+            if (window.caches && caches.keys) {
+              p.push(
+                caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                })
+              );
+            }
+            Promise.all(p).finally(function () {
+              var sep = window.location.search ? '&' : '?';
+              window.location.replace(window.location.pathname + window.location.search + sep + 'cb=' + Date.now());
+            });
+          } catch (e) {
+            window.location.reload();
+          }
+        };
+
+        var showBootError = function (msg) {
+          var box = document.getElementById('boot-error-box');
+          var msgEl = document.getElementById('boot-error-msg');
+          var statusEl = document.getElementById('boot-status');
+          if (!box || !msgEl) return;
+          if (statusEl) statusEl.textContent = 'Trouble loading on this browser.';
+          msgEl.textContent = msg || 'A script or cache error prevented startup.';
+          box.style.display = 'block';
+        };
+
+        var btn = document.getElementById('boot-reset-btn');
+        if (btn) btn.addEventListener('click', resetApp);
+
+        window.addEventListener('error', function (e) {
+          if (document.getElementById('boot-splash')) {
+            showBootError((e && e.message) || 'Script failed to load.');
+          }
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          if (document.getElementById('boot-splash')) {
+            var reason = e && e.reason ? (e.reason.message || String(e.reason)) : 'Unexpected startup error.';
+            showBootError(reason);
+          }
+        });
+
+        window.setTimeout(function () {
+          if (document.getElementById('boot-splash')) {
+            showBootError('Taking longer than expected. Tap below to clear old cached files and reload.');
+          }
+        }, 12000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

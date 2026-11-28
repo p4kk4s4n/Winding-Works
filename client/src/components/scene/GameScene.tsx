@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer } from '@react-three/drei';
 import * as THREE from 'three';
@@ -226,6 +226,11 @@ const SceneController: React.FC<{
     const moveX = fwdX * inputForward + rightX * inputRight;
     const moveZ = fwdZ * inputForward + rightZ * inputRight;
     const mag = Math.hypot(moveX, moveZ);
+
+    // Auto-cancel toggle Extract when player moves their thumbstick or WASD
+    if (liveSceneBridge.touchInteract && mag > 0.14) {
+      liveSceneBridge.touchInteract = false;
+    }
 
     const crouch = Boolean(
       keys['ControlLeft'] || keys['ControlRight'] || keys['KeyC'] || liveSceneBridge.touchCrouch
@@ -495,6 +500,7 @@ const SceneController: React.FC<{
         steamZones={snapshot.steamZones}
         decoys={snapshot.decoys}
         vexHighlighted={vexPingActive}
+        performanceMode={graphicsQuality === 'performance'}
       />
 
       {snapshot.players.map((p: PlayerState) => (
@@ -544,21 +550,58 @@ export const GameScene: React.FC = () => {
   const myId = useGameStore((s) => s.myId);
   const spectateTargetId = useGameStore((s) => s.spectateTargetId);
   const graphicsQuality = useGameStore((s) => s.graphicsQuality);
+  const setGraphicsQuality = useGameStore((s) => s.setGraphicsQuality);
+
+  const [contextLost, setContextLost] = useState(false);
+  const canvasElRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasElRef.current;
+    if (!canvas) return;
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const onRestored = () => {
+      setContextLost(false);
+    };
+    canvas.addEventListener('webglcontextlost', onLost);
+    canvas.addEventListener('webglcontextrestored', onRestored);
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onLost);
+      canvas.removeEventListener('webglcontextrestored', onRestored);
+    };
+  }, [snapshot?.phase]);
 
   const fallbackSnapshot = useMemo<GameSnapshot | null>(() => snapshot, [snapshot]);
   if (!fallbackSnapshot) return null;
 
   return (
-    <div className="absolute inset-0 w-full h-full">
+    <div className="absolute inset-0 w-full h-full touch-none">
       <Canvas
         shadows
         dpr={graphicsQuality === 'high' ? [1, 2] : [1, 1.25]}
         gl={{
-          antialias: true,
+          antialias: graphicsQuality === 'high',
+          powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.08,
         }}
         camera={{ fov: 50, near: 0.1, far: 130, position: [15, 10, 26] }}
+        onCreated={({ gl }) => {
+          canvasElRef.current = gl.domElement;
+          gl.domElement.addEventListener(
+            'webglcontextlost',
+            (e) => {
+              e.preventDefault();
+              setContextLost(true);
+            },
+            { passive: false }
+          );
+          gl.domElement.addEventListener('webglcontextrestored', () => {
+            setContextLost(false);
+          });
+        }}
       >
         <SceneController
           snapshot={fallbackSnapshot}
@@ -568,6 +611,37 @@ export const GameScene: React.FC = () => {
           graphicsQuality={graphicsQuality}
         />
       </Canvas>
+
+      {contextLost && (
+        <div className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-[#120e0d]/92 p-6 text-center">
+          <div className="max-w-sm rounded-2xl bg-[#1e1714] border border-amber-500/40 p-5 shadow-2xl">
+            <div className="text-base font-black text-amber-100">
+              Restoring Graphics Context...
+            </div>
+            <p className="mt-1.5 text-xs text-amber-200/75">
+              Mobile GPU paused the 3D view briefly. Switch to Performance Mode or reload if it does not resume automatically.
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              {graphicsQuality === 'high' && (
+                <button
+                  type="button"
+                  onClick={() => setGraphicsQuality('performance')}
+                  className="w-full py-2 rounded-xl bg-amber-500 text-[#1b120d] font-black text-xs"
+                >
+                  Use Performance Graphics
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs"
+              >
+                Reload Workshop
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

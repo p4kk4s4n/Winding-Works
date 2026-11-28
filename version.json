@@ -1,6 +1,6 @@
 {
-  "version": "1.1.1",
-  "releasedAt": "2026-11-27T20:00:00Z",
+  "version": "1.1.2",
+  "releasedAt": "2026-11-28T21:30:00Z",
   "repo": "p4kk4s4n/Winding-Works",
-  "notes": "GitHub Pages playable PWA mode with in-browser Solo + AI Bots fallback and GitHub Actions deployment."
+  "notes": "Fix mobile startup black screen (code-splitting, SW fallback, ES2020/Safari14 target, ErrorBoundary & mobile Performance WebGL profile) and add Roblox Dandy's World-style tablet/mobile controls."
 }

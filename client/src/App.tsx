@@ -1,4 +1,6 @@
-import React, { useEffect } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
+import { Smartphone, X } from 'lucide-react';
+import { AppErrorBoundary } from './components/ErrorBoundary';
 import { CardVoteOverlay } from './components/hud/CardVoteOverlay';
 import { GameplayHUD } from './components/hud/GameplayHUD';
 import { LobbyHUD } from './components/hud/LobbyHUD';
@@ -8,14 +10,30 @@ import { ShopOverlay } from './components/hud/ShopOverlay';
 import { SkillCheckOverlay } from './components/hud/SkillCheckOverlay';
 import { TitleScreen } from './components/hud/TitleScreen';
 import { TouchControls } from './components/hud/TouchControls';
-import { GameScene } from './components/scene/GameScene';
 import { useGameStore } from './store/useGameStore';
+
+const GameScene = React.lazy(() =>
+  import('./components/scene/GameScene').then((m) => ({ default: m.GameScene }))
+);
+
+const SceneLoadingOverlay: React.FC = () => (
+  <div className="absolute inset-0 flex flex-col items-center justify-center bg-[radial-gradient(circle_at_top,_#2c1f18_0%,_#120e0d_75%)] text-center p-6">
+    <div className="w-10 h-10 rounded-full border-4 border-amber-500/30 border-t-amber-400 animate-spin mb-3" />
+    <div className="text-base font-black text-amber-100">Entering Toy Workshop...</div>
+    <div className="text-xs text-amber-200/70 mt-1">Warming up brass gears &amp; lantern light</div>
+  </div>
+);
 
 export const App: React.FC = () => {
   const joined = useGameStore((s) => s.joined);
   const snapshot = useGameStore((s) => s.snapshot);
   const checkForUpdates = useGameStore((s) => s.checkForUpdates);
   const initPwaListeners = useGameStore((s) => s.initPwaListeners);
+  const setGraphicsQuality = useGameStore((s) => s.setGraphicsQuality);
+  const markTouchDetected = useGameStore((s) => s.markTouchDetected);
+
+  const [isNarrowPortrait, setIsNarrowPortrait] = useState(false);
+  const [portraitTipDismissed, setPortraitTipDismissed] = useState(false);
 
   // Automatic update checks on boot, foreground return, and 15-minute interval
   useEffect(() => {
@@ -27,34 +45,70 @@ export const App: React.FC = () => {
         checkForUpdates(false);
       }
     };
+    const onTouch = () => markTouchDetected();
+    const updateOrientation = () => {
+      setIsNarrowPortrait(
+        window.innerWidth < 600 && window.innerHeight > window.innerWidth
+      );
+    };
+    updateOrientation();
+
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('touchstart', onTouch, { passive: true });
+    window.addEventListener('resize', updateOrientation);
     return () => {
       cleanupPwa();
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('touchstart', onTouch);
+      window.removeEventListener('resize', updateOrientation);
     };
-  }, [checkForUpdates, initPwaListeners]);
-
-  if (!joined || !snapshot) {
-    return (
-      <div className="w-full h-full">
-        <TitleScreen />
-        <SettingsModal />
-      </div>
-    );
-  }
+  }, [checkForUpdates, initPwaListeners, markTouchDetected]);
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#120e0d]">
-      <GameScene />
-      {snapshot.phase === 'lobby' ? <LobbyHUD /> : <GameplayHUD />}
-      <SkillCheckOverlay />
-      <CardVoteOverlay />
-      <ShopOverlay />
-      <RunSummaryModal />
-      <TouchControls />
-      <SettingsModal />
-    </div>
+    <AppErrorBoundary scope="app">
+      {!joined || !snapshot ? (
+        <div className="w-full h-[100dvh] overflow-hidden">
+          <TitleScreen />
+          <SettingsModal />
+        </div>
+      ) : (
+        <div className="relative w-full h-[100dvh] overflow-hidden bg-[#120e0d] touch-none">
+          <AppErrorBoundary
+            scope="scene"
+            onSwitchPerformance={() => setGraphicsQuality('performance')}
+          >
+            <Suspense fallback={<SceneLoadingOverlay />}>
+              <GameScene />
+            </Suspense>
+          </AppErrorBoundary>
+
+          {snapshot.phase === 'lobby' ? <LobbyHUD /> : <GameplayHUD />}
+
+          {isNarrowPortrait && !portraitTipDismissed && (
+            <div className="pointer-events-auto absolute top-[6.8rem] left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full bg-[#1a1310]/94 border border-amber-400/45 px-3 py-1 text-[11px] font-bold text-amber-100 shadow-lg whitespace-nowrap">
+              <Smartphone className="w-3.5 h-3.5 text-amber-400 rotate-90 shrink-0" />
+              <span>Rotate to Landscape for a wider view</span>
+              <button
+                type="button"
+                onClick={() => setPortraitTipDismissed(true)}
+                aria-label="Dismiss rotate tip"
+                className="p-0.5 rounded-full hover:bg-white/10 text-amber-200/80"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <SkillCheckOverlay />
+          <CardVoteOverlay />
+          <ShopOverlay />
+          <RunSummaryModal />
+          <TouchControls />
+          <SettingsModal />
+        </div>
+      )}
+    </AppErrorBoundary>
   );
 };
 

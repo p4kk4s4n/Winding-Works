@@ -22,7 +22,23 @@ import {
   saveProgression,
 } from '../utils/progression';
 
-export const APP_VERSION = '1.1.1';
+export const APP_VERSION = '1.1.2';
+
+export function isTouchOrMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    'ontouchstart' in window ||
+      (navigator.maxTouchPoints ?? 0) > 0 ||
+      window.matchMedia?.('(pointer: coarse)').matches
+  );
+}
+
+export function isTouchLayoutActive(
+  mode: 'auto' | 'on' | 'off',
+  detectedTouch: boolean
+): boolean {
+  return mode === 'on' || (mode === 'auto' && detectedTouch);
+}
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -86,6 +102,8 @@ interface GameStoreState {
   equippedTrinkets: TrinketId[];
   muted: boolean;
   touchControlsMode: 'auto' | 'on' | 'off';
+  detectedTouch: boolean;
+  lobbyDrawerOpen: boolean;
   graphicsQuality: 'high' | 'performance';
   mouseLookActive: boolean;
   pickupToast: string | null;
@@ -120,6 +138,8 @@ interface GameStoreState {
   cycleSpectator: () => void;
   toggleMute: () => void;
   setTouchControlsMode: (mode: 'auto' | 'on' | 'off') => void;
+  markTouchDetected: () => void;
+  setLobbyDrawerOpen: (open: boolean) => void;
   setGraphicsQuality: (quality: 'high' | 'performance') => void;
   setMouseLookActive: (active: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
@@ -133,6 +153,16 @@ interface GameStoreState {
 
 const AUTO_UPDATE_KEY = 'winding_works_auto_update';
 const GRAPHICS_KEY = 'winding_works_graphics_quality';
+const TOUCH_MODE_KEY = 'winding_works_touch_mode';
+
+function readTouchModePref(): 'auto' | 'on' | 'off' {
+  try {
+    const val = localStorage.getItem(TOUCH_MODE_KEY);
+    return val === 'on' || val === 'off' ? val : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
 
 function readAutoUpdatePref(): boolean {
   try {
@@ -145,9 +175,13 @@ function readAutoUpdatePref(): boolean {
 
 function readGraphicsPref(): 'high' | 'performance' {
   try {
-    return localStorage.getItem(GRAPHICS_KEY) === 'performance' ? 'performance' : 'high';
+    const saved = localStorage.getItem(GRAPHICS_KEY);
+    if (saved === 'performance' || saved === 'high') {
+      return saved;
+    }
+    return isTouchOrMobileDevice() ? 'performance' : 'high';
   } catch {
-    return 'high';
+    return isTouchOrMobileDevice() ? 'performance' : 'high';
   }
 }
 
@@ -167,7 +201,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   progression: loadProgression(),
   equippedTrinkets: [],
   muted: false,
-  touchControlsMode: 'auto',
+  touchControlsMode: readTouchModePref(),
+  detectedTouch: isTouchOrMobileDevice(),
+  lobbyDrawerOpen: !(
+    isTouchOrMobileDevice() ||
+    (typeof window !== 'undefined' && window.innerWidth < 768)
+  ),
   graphicsQuality: readGraphicsPref(),
   mouseLookActive: false,
   pickupToast: null,
@@ -491,7 +530,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ muted: next });
   },
 
-  setTouchControlsMode: (mode) => set({ touchControlsMode: mode }),
+  setTouchControlsMode: (mode) => {
+    try {
+      localStorage.setItem(TOUCH_MODE_KEY, mode);
+    } catch {
+      // Ignore storage error
+    }
+    set({ touchControlsMode: mode });
+  },
+  markTouchDetected: () => {
+    if (!get().detectedTouch) {
+      set({ detectedTouch: true });
+    }
+  },
+  setLobbyDrawerOpen: (open) => set({ lobbyDrawerOpen: open }),
   setGraphicsQuality: (quality) => {
     try {
       localStorage.setItem(GRAPHICS_KEY, quality);

@@ -93,7 +93,7 @@ export const SettingsModal: React.FC = () => {
                 <Sparkles className="w-3.5 h-3.5 text-amber-300" />
                 Graphics Quality
               </div>
-              <div className="text-xs text-amber-200/65">Studio IBL & shadow resolution</div>
+              <div className="text-xs text-amber-200/65">Performance recommended for phones &amp; tablets</div>
             </div>
             <div className="flex rounded-xl overflow-hidden border border-amber-500/30 text-xs font-bold">
               {(['high', 'performance'] as const).map((q) => (
@@ -116,7 +116,7 @@ export const SettingsModal: React.FC = () => {
           <div className="flex items-center justify-between">
             <div>
               <div className="font-bold text-amber-100">Touch Controls</div>
-              <div className="text-xs text-amber-200/65">Dual-thumb pad & touch camera drag</div>
+              <div className="text-xs text-amber-200/65">Floating stick, pinch zoom &amp; tap-toggle Run/Extract</div>
             </div>
             <div className="flex rounded-xl overflow-hidden border border-amber-500/30 text-xs font-bold">
               {(['auto', 'on', 'off'] as const).map((m) => (

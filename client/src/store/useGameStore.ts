@@ -15,13 +15,14 @@ import type {
   TrinketId,
 } from '../../../shared/types';
 import { soundEngine } from '../audio/soundEngine';
+import { LocalGameEngine } from '../engine/LocalGameEngine';
 import {
   LocalProgression,
   loadProgression,
   saveProgression,
 } from '../utils/progression';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.1.1';
 
 export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -70,6 +71,8 @@ export function isNewerSemVer(candidate: string, current: string): boolean {
 
 interface GameStoreState {
   socket: Socket | null;
+  localEngine: LocalGameEngine | null;
+  offlineMode: boolean;
   connected: boolean;
   joined: boolean;
   myId: string | null;
@@ -150,6 +153,8 @@ function readGraphicsPref(): 'high' | 'performance' {
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   socket: null,
+  localEngine: null,
+  offlineMode: false,
   connected: false,
   joined: false,
   myId: null,
@@ -182,14 +187,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   runRewardAppliedForFloor: -1,
 
   fetchLanInfo: async () => {
+    if (typeof window !== 'undefined' && window.location.hostname.endsWith('github.io')) {
+      return;
+    }
     try {
-      const res = await fetch('/api/lan-info');
-      if (res.ok) {
+      const res = await fetch('./api/lan-info');
+      if (res.ok && res.headers.get('content-type')?.includes('application/json')) {
         const data = (await res.json()) as LanInfoResponse;
         set({ lanInfo: data });
       }
     } catch {
-      // Ignore offline check
+      // Static hosting without LAN server
     }
   },
 
@@ -200,52 +208,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     saveProgression(prog);
     set({ progression: prog });
 
-    const existing = get().socket;
-    if (existing) {
-      if (soloQuickTest) {
-        existing.emit('lobby:quickSolo', { name: cleanName, characterId: 'pip' });
-      } else {
-        existing.emit('player:join', { name: cleanName, characterId: 'pip' });
-      }
-      set({ joined: true });
-      return;
-    }
+    const applyLayout = (layout: FloorLayout) => {
+      liveSceneBridge.localPredPos = {
+        x: layout.spawnPoint.x,
+        z: layout.spawnPoint.z + 1.2,
+        yaw: 0,
+      };
+      set({ layout });
+    };
 
-    const socket = io({ transports: ['websocket', 'polling'] });
-
-    socket.on('connect', () => {
-      set({ connected: true, myId: socket.id ?? null, joined: true });
-      if (soloQuickTest) {
-        socket.emit('lobby:quickSolo', { name: cleanName, characterId: 'pip' });
-      } else {
-        socket.emit('player:join', { name: cleanName, characterId: 'pip' });
-      }
-    });
-
-    socket.on('disconnect', () => {
-      set({ connected: false });
-    });
-
-    socket.on('game:layout', (payload: { layout: FloorLayout }) => {
-      if (payload?.layout) {
-        liveSceneBridge.localPredPos = {
-          x: payload.layout.spawnPoint.x,
-          z: payload.layout.spawnPoint.z + 1.2,
-          yaw: 0,
-        };
-        set({ layout: payload.layout });
-      }
-    });
-
-    socket.on('game:snapshot', (snap: GameSnapshot) => {
+    const applySnapshot = (snap: GameSnapshot) => {
       liveSceneBridge.prevSnapshot = liveSceneBridge.currSnapshot ?? snap;
       liveSceneBridge.currSnapshot = snap;
       liveSceneBridge.lastSnapshotAt = performance.now();
 
       const state = get();
-      // Sync progression on gameover or floor clear
       if (
-        (snap.phase === 'gameover' || snap.phase === 'intermission_vote' || snap.phase === 'intermission_shop') &&
+        (snap.phase === 'gameover' ||
+          snap.phase === 'intermission_vote' ||
+          snap.phase === 'intermission_shop') &&
         snap.floor > state.runRewardAppliedForFloor
       ) {
         const nextProg = { ...state.progression };
@@ -269,7 +250,110 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
 
       set({ snapshot: snap });
+    };
+
+    const showPickupToast = (label?: string) => {
+      if (!label) return;
+      set({ pickupToast: label });
+      setTimeout(() => {
+        set((s) => (s.pickupToast === label ? { pickupToast: null } : s));
+      }, 2200);
+    };
+
+    const startLocalFallback = () => {
+      const prevLocal = get().localEngine;
+      if (prevLocal) {
+        prevLocal.stop();
+      }
+      const engine = new LocalGameEngine(
+        {
+          onLayout: (layout) => applyLayout(layout),
+          onSnapshot: (snap) => applySnapshot(snap),
+          onSkillCheck: (prompt) =>
+            set({ activeSkillCheck: prompt, skillCheckFeedback: null }),
+          onSound: (payload) => soundEngine.playEvent(payload.type),
+          onPickupNotice: (label) => showPickupToast(label),
+        },
+        cleanName,
+        soloQuickTest
+      );
+      set({
+        localEngine: engine,
+        offlineMode: true,
+        connected: true,
+        myId: 'local-player',
+        joined: true,
+      });
+    };
+
+    // Static hosting (GitHub Pages or non-server preview): boot in-browser engine directly
+    if (typeof window !== 'undefined' && window.location.hostname.endsWith('github.io')) {
+      startLocalFallback();
+      return;
+    }
+
+    const existing = get().socket;
+    if (existing) {
+      if (soloQuickTest) {
+        existing.emit('lobby:quickSolo', { name: cleanName, characterId: 'pip' });
+      } else {
+        existing.emit('player:join', { name: cleanName, characterId: 'pip' });
+      }
+      set({ joined: true });
+      return;
+    }
+
+    if (get().localEngine) {
+      startLocalFallback();
+      return;
+    }
+
+    const socket = io({
+      transports: ['websocket', 'polling'],
+      reconnectionAttempts: 1,
+      timeout: 1500,
     });
+
+    let settled = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!settled && !socket.connected) {
+        settled = true;
+        socket.disconnect();
+        set({ socket: null });
+        startLocalFallback();
+      }
+    }, 1500);
+
+    socket.on('connect', () => {
+      settled = true;
+      window.clearTimeout(fallbackTimer);
+      set({ connected: true, offlineMode: false, myId: socket.id ?? null, joined: true });
+      if (soloQuickTest) {
+        socket.emit('lobby:quickSolo', { name: cleanName, characterId: 'pip' });
+      } else {
+        socket.emit('player:join', { name: cleanName, characterId: 'pip' });
+      }
+    });
+
+    socket.on('connect_error', () => {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(fallbackTimer);
+        socket.disconnect();
+        set({ socket: null });
+        startLocalFallback();
+      }
+    });
+
+    socket.on('disconnect', () => {
+      set({ connected: false });
+    });
+
+    socket.on('game:layout', (payload: { layout: FloorLayout }) => {
+      if (payload?.layout) applyLayout(payload.layout);
+    });
+
+    socket.on('game:snapshot', (snap: GameSnapshot) => applySnapshot(snap));
 
     socket.on('game:skillCheck', (prompt: SkillCheckPrompt) => {
       set({ activeSkillCheck: prompt, skillCheckFeedback: null });
@@ -280,23 +364,21 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
 
     socket.on('game:pickupNotice', (payload: { label?: string }) => {
-      if (!payload?.label) return;
-      set({ pickupToast: payload.label });
-      setTimeout(() => {
-        set((s) => (s.pickupToast === payload.label ? { pickupToast: null } : s));
-      }, 2200);
+      showPickupToast(payload?.label);
     });
 
     set({ socket });
   },
 
   setCharacter: (charId) => {
-    get().socket?.emit('player:setCharacter', charId);
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.setCharacter(charId);
+    else socket?.emit('player:setCharacter', charId);
     soundEngine.playTick();
   },
 
   toggleTrinket: (trinketId) => {
-    const { progression, equippedTrinkets, socket } = get();
+    const { progression, equippedTrinkets, offlineMode, localEngine, socket } = get();
     if (!progression.unlockedTrinkets.includes(trinketId)) return;
     let next: TrinketId[];
     if (equippedTrinkets.includes(trinketId)) {
@@ -307,7 +389,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       next = [equippedTrinkets[1], trinketId];
     }
     set({ equippedTrinkets: next });
-    socket?.emit('player:setTrinkets', next);
+    if (offlineMode) localEngine?.setTrinkets(next);
+    else socket?.emit('player:setTrinkets', next);
     soundEngine.playTick();
   },
 
@@ -327,26 +410,36 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setBots: (count) => {
-    get().socket?.emit('lobby:setBots', count);
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.setBots(count);
+    else socket?.emit('lobby:setBots', count);
     soundEngine.playTick();
   },
 
   sendInput: (input) => {
-    get().socket?.emit('player:input', input);
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.setInput(input);
+    else socket?.emit('player:input', input);
   },
 
   triggerAbility: () => {
-    get().socket?.emit('player:ability');
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.activateAbility();
+    else socket?.emit('player:ability');
   },
 
   useItem: (slotIndex) => {
-    get().socket?.emit('player:useItem', slotIndex);
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.useItem(slotIndex);
+    else socket?.emit('player:useItem', slotIndex);
   },
 
   submitSkillCheck: (result) => {
     const prompt = get().activeSkillCheck;
     if (!prompt) return;
-    get().socket?.emit('player:skillCheckResult', { id: prompt.id, result });
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.submitSkillCheck(prompt.id, result);
+    else socket?.emit('player:skillCheckResult', { id: prompt.id, result });
     set({ activeSkillCheck: null, skillCheckFeedback: result });
     setTimeout(() => {
       set((s) => (s.skillCheckFeedback === result ? { skillCheckFeedback: null } : s));
@@ -354,21 +447,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   castVote: (perkId) => {
-    get().socket?.emit('vote:cast', perkId);
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.castVote(perkId);
+    else socket?.emit('vote:cast', perkId);
     soundEngine.playTick();
   },
 
   buyShopItem: (itemId) => {
-    get().socket?.emit('shop:buy', itemId);
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.buyShopItem(itemId);
+    else socket?.emit('shop:buy', itemId);
   },
 
   markShopReady: () => {
-    get().socket?.emit('shop:ready');
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.markShopReady();
+    else socket?.emit('shop:ready');
     soundEngine.playTick();
   },
 
   returnToLobby: () => {
-    get().socket?.emit('game:returnLobby');
+    const { offlineMode, localEngine, socket } = get();
+    if (offlineMode) localEngine?.returnToLobby();
+    else socket?.emit('game:returnLobby');
   },
 
   cycleSpectator: () => {
@@ -448,7 +549,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     try {
       let latest = get().installedVersion;
       const urls = [
-        `/version.json?t=${Date.now()}`,
+        `./version.json?t=${Date.now()}`,
         `https://raw.githubusercontent.com/p4kk4s4n/Winding-Works/main/version.json?t=${Date.now()}`,
       ];
       for (const url of urls) {

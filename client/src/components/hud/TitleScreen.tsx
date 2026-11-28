@@ -93,9 +93,9 @@ export const TitleScreen: React.FC = () => {
         <div className="mt-6 pt-4 border-t border-amber-500/20 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-amber-200/75">
           <span className="inline-flex items-center gap-1.5">
             <Wifi className="w-3.5 h-3.5 text-emerald-400" />
-            LAN URL:{' '}
+            Mode:{' '}
             <code className="px-2 py-0.5 rounded bg-black/40 text-amber-300 font-mono">
-              {lanInfo ? lanInfo.url : 'Detecting...'}
+              {lanInfo ? lanInfo.url : 'Solo / PWA Ready'}
             </code>
           </span>
           <span className="inline-flex items-center gap-1 text-amber-200/50">

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'winding-works-v1.1.0';
-const CORE_ASSETS = ['/', '/index.html', '/manifest.webmanifest'];
+const CACHE_NAME = 'winding-works-v1.1.1';
+const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -32,12 +32,11 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/socket.io') ||
     url.pathname.startsWith('/api/') ||
-    url.pathname === '/version.json'
+    url.pathname.endsWith('/version.json')
   ) {
     return;
   }
 
-  // Network-first for navigation & static assets so updates apply cleanly
   event.respondWith(
     fetch(req)
       .then((res) => {

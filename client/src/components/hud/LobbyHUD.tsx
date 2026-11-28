@@ -24,6 +24,7 @@ import { useGameStore } from '../../store/useGameStore';
 
 export const LobbyHUD: React.FC = () => {
   const snapshot = useGameStore((s) => s.snapshot);
+  const offlineMode = useGameStore((s) => s.offlineMode);
   const myId = useGameStore((s) => s.myId);
   const lanInfo = useGameStore((s) => s.lanInfo);
   const progression = useGameStore((s) => s.progression);
@@ -42,7 +43,7 @@ export const LobbyHUD: React.FC = () => {
   if (!snapshot) return null;
   const me = snapshot.players.find((p) => p.id === myId);
   const selectedChar = CHARACTERS[me?.characterId ?? 'pip'];
-  const lanUrl = lanInfo?.url ?? window.location.origin;
+  const lanUrl = lanInfo?.url ?? window.location.href;
 
   const copyUrl = () => {
     navigator.clipboard?.writeText(lanUrl).catch(() => {});
@@ -96,7 +97,7 @@ export const LobbyHUD: React.FC = () => {
             </div>
             <div className="text-left max-w-[170px]">
               <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-300 uppercase">
-                <Wifi className="w-3.5 h-3.5" /> Join on Wi-Fi
+                <Wifi className="w-3.5 h-3.5" /> {offlineMode ? 'Solo PWA Mode' : 'Join on Wi-Fi'}
               </div>
               <div className="text-[11px] font-mono text-amber-100 break-all mt-0.5">
                 {lanUrl}
@@ -202,7 +203,7 @@ export const LobbyHUD: React.FC = () => {
                     }`}
                   >
                     <img
-                      src={`/portraits/${char.id}.jpg`}
+                      src={`./portraits/${char.id}.jpg`}
                       alt={char.name}
                       className="w-10 h-10 rounded-lg object-cover shrink-0 border border-amber-400/30"
                     />
@@ -231,7 +232,7 @@ export const LobbyHUD: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <img
-                      src={`/portraits/${selectedChar.id}.jpg`}
+                      src={`./portraits/${selectedChar.id}.jpg`}
                       alt={selectedChar.name}
                       className="w-11 h-11 rounded-xl object-cover shrink-0 border border-amber-400/45 shadow"
                     />
@@ -329,7 +330,7 @@ export const LobbyHUD: React.FC = () => {
                   className="p-2.5 rounded-xl bg-black/35 border border-amber-500/20 flex items-start gap-2.5"
                 >
                   <img
-                    src={`/enemies/${type}.jpg`}
+                    src={`./enemies/${type}.jpg`}
                     alt={arch.name}
                     className="w-12 h-12 rounded-lg object-cover shrink-0 border border-rose-400/35"
                   />

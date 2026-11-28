@@ -1,0 +1,369 @@
+import React, { useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  Bot,
+  Check,
+  Copy,
+  Heart,
+  Lock,
+  Settings,
+  Sparkles,
+  Star,
+  Volume2,
+  VolumeX,
+  Wifi,
+} from 'lucide-react';
+import {
+  CHARACTERS,
+  CHARACTER_LIST,
+  ENEMY_ARCHETYPES,
+  TRINKET_LIST,
+} from '../../../../shared/gameData';
+import type { EnemyType } from '../../../../shared/types';
+import { useGameStore } from '../../store/useGameStore';
+
+export const LobbyHUD: React.FC = () => {
+  const snapshot = useGameStore((s) => s.snapshot);
+  const myId = useGameStore((s) => s.myId);
+  const lanInfo = useGameStore((s) => s.lanInfo);
+  const progression = useGameStore((s) => s.progression);
+  const equippedTrinkets = useGameStore((s) => s.equippedTrinkets);
+  const setCharacter = useGameStore((s) => s.setCharacter);
+  const toggleTrinket = useGameStore((s) => s.toggleTrinket);
+  const unlockTrinket = useGameStore((s) => s.unlockTrinket);
+  const setBots = useGameStore((s) => s.setBots);
+  const muted = useGameStore((s) => s.muted);
+  const toggleMute = useGameStore((s) => s.toggleMute);
+  const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
+
+  const [tab, setTab] = useState<'chars' | 'trinkets' | 'research'>('chars');
+  const [copied, setCopied] = useState(false);
+
+  if (!snapshot) return null;
+  const me = snapshot.players.find((p) => p.id === myId);
+  const selectedChar = CHARACTERS[me?.characterId ?? 'pip'];
+  const lanUrl = lanInfo?.url ?? window.location.origin;
+
+  const copyUrl = () => {
+    navigator.clipboard?.writeText(lanUrl).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3 sm:p-4">
+      {/* Top Bar: Lobby Status, Lift Countdown & Controls */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="pointer-events-auto rounded-2xl bg-[#1a1310]/88 border border-amber-500/35 px-4 py-2.5 backdrop-blur-md shadow-xl">
+          <div className="flex items-center gap-3">
+            <div>
+              <div className="text-xs uppercase tracking-wider text-amber-300/80 font-semibold">
+                Workshop Hub Lobby
+              </div>
+              <div className="text-sm font-bold text-amber-50">
+                Step into the Brass Service Lift to start!
+              </div>
+            </div>
+            {snapshot.liftCountdown !== null && (
+              <div className="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400 text-emerald-200 font-black text-sm animate-pulse">
+                Lift Departing: {Math.ceil(snapshot.liftCountdown)}s
+              </div>
+            )}
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-amber-200/80">
+            <span>
+              Players:{' '}
+              <strong className="text-amber-100">
+                {snapshot.players.filter((p) => !p.isBot).length}
+              </strong>
+            </span>
+            <span>
+              Spark Shards:{' '}
+              <strong className="text-amber-300">{progression.sparkShards}</strong>
+            </span>
+            <span>
+              Deepest Floor:{' '}
+              <strong className="text-emerald-300">{progression.deepestFloor}</strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Right Top: QR LAN Join Card + Audio/Settings */}
+        <div className="pointer-events-auto flex items-start gap-2">
+          <div className="hidden sm:flex items-center gap-3 rounded-2xl bg-[#1a1310]/90 border border-amber-500/35 p-2.5 backdrop-blur-md shadow-xl">
+            <div className="p-1.5 bg-white rounded-xl">
+              <QRCodeSVG value={lanUrl} size={68} />
+            </div>
+            <div className="text-left max-w-[170px]">
+              <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-300 uppercase">
+                <Wifi className="w-3.5 h-3.5" /> Join on Wi-Fi
+              </div>
+              <div className="text-[11px] font-mono text-amber-100 break-all mt-0.5">
+                {lanUrl}
+              </div>
+              <button
+                onClick={copyUrl}
+                className="mt-1 inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-200"
+              >
+                {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                {copied ? 'Copied' : 'Copy URL'}
+              </button>
+            </div>
+          </div>
+
+          <button
+            onClick={toggleMute}
+            className="p-2.5 rounded-xl bg-[#1a1310]/90 border border-amber-500/35 text-amber-200 hover:bg-amber-500/20"
+            title={muted ? 'Unmute' : 'Mute'}
+          >
+            {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+          </button>
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="p-2.5 rounded-xl bg-[#1a1310]/90 border border-amber-500/35 text-amber-200 hover:bg-amber-500/20"
+            title="Settings & Updates"
+          >
+            <Settings className="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom Dock: Character Picker, Trinkets, Research & AI Bots */}
+      <div className="pointer-events-auto max-w-4xl w-full mx-auto rounded-2xl bg-[#1a1310]/90 border border-amber-500/35 backdrop-blur-md shadow-2xl p-3">
+        {/* Tabs + Bot Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-500/20">
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setTab('chars')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                tab === 'chars'
+                  ? 'bg-amber-500 text-[#1b120d]'
+                  : 'bg-black/30 text-amber-200 hover:bg-black/50'
+              }`}
+            >
+              Keepsakes (8)
+            </button>
+            <button
+              onClick={() => setTab('trinkets')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                tab === 'trinkets'
+                  ? 'bg-amber-500 text-[#1b120d]'
+                  : 'bg-black/30 text-amber-200 hover:bg-black/50'
+              }`}
+            >
+              Trinkets ({equippedTrinkets.length}/2)
+            </button>
+            <button
+              onClick={() => setTab('research')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                tab === 'research'
+                  ? 'bg-amber-500 text-[#1b120d]'
+                  : 'bg-black/30 text-amber-200 hover:bg-black/50'
+              }`}
+            >
+              Unraveled Research
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 text-amber-200/80">
+              <Bot className="w-3.5 h-3.5 text-amber-400" /> AI Bots:
+            </span>
+            {[0, 1, 2, 3].map((n) => (
+              <button
+                key={n}
+                onClick={() => setBots(n)}
+                className={`w-7 h-7 rounded-lg font-bold transition ${
+                  snapshot.botCount === n
+                    ? 'bg-emerald-500 text-black'
+                    : 'bg-black/40 text-amber-200 hover:bg-black/60'
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {tab === 'chars' && (
+          <div className="mt-2.5 grid grid-cols-1 md:grid-cols-12 gap-3">
+            {/* 8 Keepsakes Grid */}
+            <div className="md:col-span-7 grid grid-cols-4 gap-1.5">
+              {CHARACTER_LIST.map((char) => {
+                const active = selectedChar.id === char.id;
+                return (
+                  <button
+                    key={char.id}
+                    onClick={() => setCharacter(char.id)}
+                    className={`p-1.5 rounded-xl border text-left transition flex items-center gap-2 ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/20 shadow-inner'
+                        : 'border-amber-500/20 bg-black/30 hover:bg-black/45'
+                    }`}
+                  >
+                    <img
+                      src={`/portraits/${char.id}.jpg`}
+                      alt={char.name}
+                      className="w-10 h-10 rounded-lg object-cover shrink-0 border border-amber-400/30"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-bold text-amber-100 truncate">
+                          {char.name}
+                        </span>
+                        <span className="text-[10px] text-rose-300 font-bold flex items-center gap-0.5 shrink-0">
+                          {char.hearts}
+                          <Heart className="w-2.5 h-2.5 fill-rose-400 text-rose-400" />
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-amber-200/60 truncate">
+                        {char.abilityName}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Character Stats & Ability Card */}
+            <div className="md:col-span-5 rounded-xl bg-black/35 border border-amber-500/25 p-2.5 flex flex-col justify-between">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      src={`/portraits/${selectedChar.id}.jpg`}
+                      alt={selectedChar.name}
+                      className="w-11 h-11 rounded-xl object-cover shrink-0 border border-amber-400/45 shadow"
+                    />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-black text-amber-100 truncate">
+                        {selectedChar.name}
+                      </h3>
+                      <div className="text-[11px] text-amber-300/80 truncate">
+                        {selectedChar.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {Array.from({ length: selectedChar.hearts }).map((_, i) => (
+                      <Heart key={i} className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mt-2 grid grid-cols-5 gap-1 text-[10px] text-amber-200/85">
+                  <StatPill label="Skill" val={selectedChar.stars.skill} />
+                  <StatPill label="Speed" val={selectedChar.stars.speed} />
+                  <StatPill label="Stam" val={selectedChar.stars.stamina} />
+                  <StatPill label="Stealth" val={selectedChar.stars.stealth} />
+                  <StatPill label="Extract" val={selectedChar.stars.extract} />
+                </div>
+              </div>
+
+              <div className="mt-2 pt-2 border-t border-amber-500/15 text-[11px] text-amber-100/90">
+                <span className="font-bold text-amber-300">{selectedChar.abilityName}:</span>{' '}
+                {selectedChar.abilityDescription}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {tab === 'trinkets' && (
+          <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-1">
+            {TRINKET_LIST.map((trinket) => {
+              const unlocked = progression.unlockedTrinkets.includes(trinket.id);
+              const equipped = equippedTrinkets.includes(trinket.id);
+              return (
+                <div
+                  key={trinket.id}
+                  className={`p-2 rounded-xl border text-left flex flex-col justify-between ${
+                    equipped
+                      ? 'border-emerald-400 bg-emerald-500/15'
+                      : 'border-amber-500/20 bg-black/35'
+                  }`}
+                >
+                  <div>
+                    <div className="text-xs font-bold text-amber-100">{trinket.name}</div>
+                    <div className="text-[10px] text-amber-200/70 mt-0.5 leading-tight">
+                      {trinket.description}
+                    </div>
+                  </div>
+                  <div className="mt-2">
+                    {unlocked ? (
+                      <button
+                        onClick={() => toggleTrinket(trinket.id)}
+                        className={`w-full py-1 rounded-lg text-[11px] font-bold ${
+                          equipped
+                            ? 'bg-emerald-500 text-black'
+                            : 'bg-amber-500/25 hover:bg-amber-500/40 text-amber-100'
+                        }`}
+                      >
+                        {equipped ? 'Equipped' : 'Equip'}
+                      </button>
+                    ) : (
+                      <button
+                        disabled={progression.sparkShards < trinket.cost}
+                        onClick={() => unlockTrinket(trinket.id)}
+                        className="w-full py-1 rounded-lg text-[11px] font-bold bg-amber-500/20 hover:bg-amber-500/35 disabled:opacity-40 text-amber-200 inline-flex items-center justify-center gap-1"
+                      >
+                        <Lock className="w-3 h-3" />
+                        <Sparkles className="w-3 h-3 text-amber-300" />
+                        {trinket.cost} Shards
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {tab === 'research' && (
+          <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(['jack', 'hound', 'marionette'] as EnemyType[]).map((type) => {
+              const arch = ENEMY_ARCHETYPES[type];
+              const pct = progression.research[type] ?? 0;
+              return (
+                <div
+                  key={type}
+                  className="p-2.5 rounded-xl bg-black/35 border border-amber-500/20 flex items-start gap-2.5"
+                >
+                  <img
+                    src={`/enemies/${type}.jpg`}
+                    alt={arch.name}
+                    className="w-12 h-12 rounded-lg object-cover shrink-0 border border-rose-400/35"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1 text-xs font-bold text-amber-100">
+                      <span className="truncate">{arch.name}</span>
+                      <span className="text-sky-300 shrink-0">{pct}%</span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 rounded-full bg-black/60 overflow-hidden">
+                      <div
+                        className="h-full bg-sky-400 transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 text-[10px] text-amber-200/70 leading-tight">
+                      {arch.description}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const StatPill: React.FC<{ label: string; val: number }> = ({ label, val }) => (
+  <div className="rounded-lg bg-black/40 px-1.5 py-1 text-center">
+    <div className="text-[9px] uppercase text-amber-300/70">{label}</div>
+    <div className="flex items-center justify-center gap-0.5 font-bold text-amber-100">
+      {val}
+      <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+    </div>
+  </div>
+);

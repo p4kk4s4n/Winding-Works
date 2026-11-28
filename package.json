@@ -1,0 +1,16 @@
+{
+  "name": "winding-works",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Winding Works — Local Wi-Fi 3D Co-Op Mascot Survival Game",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
+    "build": "npm --prefix client run build && npm --prefix server run build",
+    "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
+    "dev": "npm --prefix client run build && npx concurrently -k \"npm --prefix client run build:watch\" \"npm --prefix server run dev\"",
+    "start": "npm run build && npm --prefix server run start"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

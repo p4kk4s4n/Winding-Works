@@ -5,7 +5,11 @@ import http from 'http';
 import path from 'path';
 import { Server } from 'socket.io';
 import { GameEngine } from './game/GameEngine';
-import { getLanIPv4Address, printLanStartupBanner } from './utils/network';
+import {
+  getLanIPv4Address,
+  getLanIPv4Candidates,
+  printLanStartupBanner,
+} from './utils/network';
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
@@ -53,10 +57,13 @@ app.get('/version.json', (_req, res) => {
 });
 
 app.get('/api/lan-info', (_req, res) => {
+  const currentIp = getLanIPv4Address();
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
-    ip: lanIp,
+    ip: currentIp,
     port: PORT,
-    url: `http://${lanIp}:${PORT}`,
+    url: `http://${currentIp}:${PORT}`,
+    candidates: getLanIPv4Candidates(),
     version: readAppVersion(),
   });
 });

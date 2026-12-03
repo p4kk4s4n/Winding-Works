@@ -8,6 +8,8 @@ export type CharacterId =
   | 'sora'
   | 'vex';
 
+export type ModelVariant = 'A' | 'B';
+
 export type TrinketId =
   | 'velvet_slippers'
   | 'winding_key'
@@ -72,6 +74,8 @@ export interface CharacterDefinition {
   abilityType: 'passive' | 'active' | 'toggle';
   abilityCooldownSec: number;
   abilityDescription: string;
+  unlockCost: number;
+  researchReq?: { enemy: EnemyType; pct: number };
   palette: {
     primary: string;
     secondary: string;
@@ -118,6 +122,7 @@ export interface EnemyArchetype {
   visionAngleDeg: number;
   attentionSpanSec: number;
   description: string;
+  counterTip: string;
 }
 
 export interface PlayerState {
@@ -266,6 +271,17 @@ export interface RunStats {
   capsulesCollected: Record<EnemyType, number>;
   floorsCleared: number;
   sparkShardsEarned: number;
+  perfectSkillChecks: number;
+  encounters: Record<EnemyType, number>;
+  floorsClearedWithEnemy: Record<EnemyType, number>;
+}
+
+export interface RunRewardBreakdown {
+  baseShards: number;
+  shardBonusPct: number;
+  researchBonusShards: number;
+  totalShards: number;
+  researchGains: Record<EnemyType, number>;
 }
 
 export interface GameSnapshot {
@@ -326,5 +342,6 @@ export interface LanInfoResponse {
   ip: string;
   port: number;
   url: string;
+  candidates?: string[];
   version: string;
 }

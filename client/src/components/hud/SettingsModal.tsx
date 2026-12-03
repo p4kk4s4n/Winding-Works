@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  Eye,
   RefreshCw,
   Settings,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -14,6 +16,8 @@ import { useGameStore } from '../../store/useGameStore';
 export const SettingsModal: React.FC = () => {
   const settingsOpen = useGameStore((s) => s.settingsOpen);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
+  const setShowcaseOpen = useGameStore((s) => s.setShowcaseOpen);
+  const resetSaveData = useGameStore((s) => s.resetSaveData);
   const muted = useGameStore((s) => s.muted);
   const toggleMute = useGameStore((s) => s.toggleMute);
   const touchControlsMode = useGameStore((s) => s.touchControlsMode);
@@ -26,6 +30,7 @@ export const SettingsModal: React.FC = () => {
   const isAppInstalled = useGameStore((s) => s.isAppInstalled);
   const promptInstallApp = useGameStore((s) => s.promptInstallApp);
   const [installHelpMsg, setInstallHelpMsg] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   // App Updates state
   const installedVersion = useGameStore((s) => s.installedVersion);
@@ -200,6 +205,39 @@ export const SettingsModal: React.FC = () => {
                 )}
               </div>
             </div>
+          </div>
+
+          {/* 3D Character Showcase & Save Management */}
+          <div className="pt-3 border-t border-amber-500/20 flex flex-wrap gap-2">
+            <button
+              onClick={() => {
+                setSettingsOpen(false);
+                setShowcaseOpen(true);
+              }}
+              className="flex-1 py-2 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/35 text-amber-100 font-bold text-xs inline-flex items-center justify-center gap-1.5"
+            >
+              <Eye className="w-3.5 h-3.5 text-amber-300" />
+              3D Character Showcase
+            </button>
+            <button
+              onClick={() => {
+                if (!confirmReset) {
+                  setConfirmReset(true);
+                  setTimeout(() => setConfirmReset(false), 3000);
+                } else {
+                  resetSaveData();
+                  setConfirmReset(false);
+                }
+              }}
+              className={`py-2 px-3 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-1.5 ${
+                confirmReset
+                  ? 'bg-rose-600 border-rose-300 text-white'
+                  : 'bg-black/40 border-rose-500/30 text-rose-200 hover:bg-rose-950/50'
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {confirmReset ? 'Tap Again to Reset Save' : 'Reset Save'}
+            </button>
           </div>
 
           {/* Controls Summary */}

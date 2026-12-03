@@ -1,4 +1,4 @@
-const CACHE_NAME = 'winding-works-v1.1.2';
+const CACHE_NAME = 'winding-works-v1.2.0';
 const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

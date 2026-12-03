@@ -7,6 +7,8 @@ import type {
   PerkCardDefinition,
   PerkCardId,
   PlayerState,
+  RunRewardBreakdown,
+  RunStats,
   ShopItemDefinition,
   ShopItemId,
   TrinketDefinition,
@@ -24,6 +26,7 @@ export const CHARACTERS: Record<CharacterId, CharacterDefinition> = {
     abilityType: 'passive',
     abilityCooldownSec: 0,
     abilityDescription: 'Passive: +35% speed burst for 3s whenever taking damage.',
+    unlockCost: 0,
     palette: {
       primary: '#f4ecdc',
       secondary: '#349099',
@@ -41,6 +44,7 @@ export const CHARACTERS: Record<CharacterId, CharacterDefinition> = {
     abilityType: 'active',
     abilityCooldownSec: 45,
     abilityDescription: 'Active: +25% extraction speed for 8s (45s CD).',
+    unlockCost: 15000,
     palette: {
       primary: '#c89c4e',
       secondary: '#7a2b36',
@@ -58,6 +62,7 @@ export const CHARACTERS: Record<CharacterId, CharacterDefinition> = {
     abilityType: 'active',
     abilityCooldownSec: 35,
     abilityDescription: 'Active: Taunts nearby enemies onto Kiki + 4s speed boost (35s CD).',
+    unlockCost: 22000,
     palette: {
       primary: '#d98cd2',
       secondary: '#7ae0c8',
@@ -76,6 +81,8 @@ export const CHARACTERS: Record<CharacterId, CharacterDefinition> = {
     abilityCooldownSec: 2,
     abilityDescription:
       'Toggle: Dim reduces detection range; Glow illuminates Blackouts & outlines enemies.',
+    unlockCost: 45000,
+    researchReq: { enemy: 'jack', pct: 25 },
     palette: {
       primary: '#ffcf6b',
       secondary: '#7f9478',
@@ -94,6 +101,7 @@ export const CHARACTERS: Record<CharacterId, CharacterDefinition> = {
     abilityCooldownSec: 60,
     abilityDescription:
       'Active: Spends 50 Brass Tokens to heal 1 Heart on the nearest injured ally (60s CD).',
+    unlockCost: 30000,
     palette: {
       primary: '#d36841',
       secondary: '#e8cdb0',
@@ -112,6 +120,8 @@ export const CHARACTERS: Record<CharacterId, CharacterDefinition> = {
     abilityCooldownSec: 45,
     abilityDescription:
       'Active: Spawns an opaque 5s steam zone that breaks enemy line-of-sight (45s CD).',
+    unlockCost: 58000,
+    researchReq: { enemy: 'hound', pct: 35 },
     palette: {
       primary: '#4c5766',
       secondary: '#465c7d',
@@ -130,6 +140,8 @@ export const CHARACTERS: Record<CharacterId, CharacterDefinition> = {
     abilityCooldownSec: 50,
     abilityDescription:
       'Active: Buffs nearby allies’ Skill Check zone size & stamina regen for 10s (50s CD).',
+    unlockCost: 70000,
+    researchReq: { enemy: 'hound', pct: 45 },
     palette: {
       primary: '#7bbbe0',
       secondary: '#e5c69e',
@@ -148,6 +160,8 @@ export const CHARACTERS: Record<CharacterId, CharacterDefinition> = {
     abilityCooldownSec: 40,
     abilityDescription:
       'Active: Highlights all remaining Dynamo Cores and Unraveled through walls for 6s (40s CD).',
+    unlockCost: 85000,
+    researchReq: { enemy: 'marionette', pct: 50 },
     palette: {
       primary: '#8ccab0',
       secondary: '#ffd24c',
@@ -164,56 +178,56 @@ export const TRINKETS: Record<TrinketId, TrinketDefinition> = {
     id: 'velvet_slippers',
     name: 'Velvet Slippers',
     description: '+10% Stealth (reduces Unraveled detection range).',
-    cost: 0,
+    cost: 15000,
     stealthBonus: 0.1,
   },
   winding_key: {
     id: 'winding_key',
     name: 'Winding Key',
     description: '+15% Dynamo Core extraction speed.',
-    cost: 0,
+    cost: 20000,
     extractBonus: 0.15,
   },
   spare_coil: {
     id: 'spare_coil',
     name: 'Spare Coil',
     description: '+35 Maximum Stamina.',
-    cost: 0,
+    cost: 25000,
     staminaBonus: 35,
   },
   rubber_casters: {
     id: 'rubber_casters',
     name: 'Rubber Casters',
     description: '+8% Run & Sprint Speed.',
-    cost: 0,
+    cost: 30000,
     speedBonus: 0.08,
   },
   magnifying_loupe: {
     id: 'magnifying_loupe',
     name: 'Magnifying Loupe',
     description: '+18% Skill Check Safe Zone width.',
-    cost: 40,
+    cost: 40000,
     skillZoneBonus: 0.18,
   },
   brass_pocket_charm: {
     id: 'brass_pocket_charm',
     name: 'Brass Pocket Charm',
     description: '+25% Brass Tokens earned from Cores & Capsules.',
-    cost: 55,
+    cost: 55000,
     brassBonus: 0.25,
   },
   clockwork_spring: {
     id: 'clockwork_spring',
     name: 'Clockwork Spring',
     description: '-15% Active Ability cooldown duration.',
-    cost: 75,
+    cost: 75000,
     cooldownReduction: 0.15,
   },
   porcelain_thimble: {
     id: 'porcelain_thimble',
     name: 'Porcelain Thimble',
     description: '+20% Stamina regeneration rate.',
-    cost: 90,
+    cost: 90000,
     staminaRegenBonus: 0.2,
   },
 };
@@ -336,6 +350,7 @@ export const ENEMY_ARCHETYPES: Record<EnemyType, EnemyArchetype> = {
     visionAngleDeg: 75,
     attentionSpanSec: 3.5,
     description: 'Sprung clockwork patroller with steady pursuit and line-of-sight tracking.',
+    counterTip: 'Duck behind tall shelves or workbenches for 2s to break its spring lock-on.',
   },
   hound: {
     type: 'hound',
@@ -346,6 +361,7 @@ export const ENEMY_ARCHETYPES: Record<EnemyType, EnemyArchetype> = {
     visionAngleDeg: 65,
     attentionSpanSec: 3.0,
     description: 'Fast sprinter with a shorter attention span. Hard to outrun in hallways.',
+    counterTip: 'Narrow 65° FOV — cut sharp 90° corners or drop a Steam Veil before sprinting.',
   },
   marionette: {
     type: 'marionette',
@@ -356,8 +372,62 @@ export const ENEMY_ARCHETYPES: Record<EnemyType, EnemyArchetype> = {
     visionAngleDeg: 105,
     attentionSpanSec: 4.0,
     description: 'High-threat stalker with a sweeping vision cone and erratic patrol cadence.',
+    counterTip: 'Wide 105° cone — crouch early when its cyan eyes sweep down a corridor.',
   },
 };
+
+export function computeRunRewards(
+  stats: RunStats,
+  existingResearch: Record<EnemyType, number>
+): RunRewardBreakdown {
+  const capsulesTotal =
+    (stats.capsulesCollected.jack ?? 0) +
+    (stats.capsulesCollected.hound ?? 0) +
+    (stats.capsulesCollected.marionette ?? 0);
+
+  let floorBonus = 0;
+  for (let f = 1; f <= stats.floorsCleared; f++) {
+    floorBonus += 1400 + Math.max(0, f - 1) * 350;
+  }
+
+  const baseShards =
+    350 +
+    stats.coresCompleted * 450 +
+    floorBonus +
+    capsulesTotal * 250 +
+    (stats.perfectSkillChecks ?? 0) * 150;
+
+  let shardBonusPct = 0;
+  const researchGains: Record<EnemyType, number> = {
+    jack: 0,
+    hound: 0,
+    marionette: 0,
+  };
+
+  for (const type of ['jack', 'hound', 'marionette'] as EnemyType[]) {
+    const cap = stats.capsulesCollected[type] ?? 0;
+    const enc = stats.encounters?.[type] ?? 0;
+    const clr = stats.floorsClearedWithEnemy?.[type] ?? 0;
+    const pct = existingResearch[type] ?? 0;
+
+    if (cap > 0 || enc > 0 || clr > 0) {
+      if (pct >= 100) shardBonusPct += 15;
+      else if (pct >= 50) shardBonusPct += 10;
+    }
+
+    const rawGain = cap * 3 + enc * 2 + clr * 2;
+    researchGains[type] = Math.min(Math.max(0, 100 - pct), rawGain);
+  }
+
+  const researchBonusShards = Math.round((baseShards * shardBonusPct) / 100);
+  return {
+    baseShards,
+    shardBonusPct,
+    researchBonusShards,
+    totalShards: baseShards + researchBonusShards,
+    researchGains,
+  };
+}
 
 export const PLAYER_RADIUS = 0.48;
 

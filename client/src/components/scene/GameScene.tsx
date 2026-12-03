@@ -59,6 +59,7 @@ const SceneController: React.FC<{
   graphicsQuality: 'high' | 'performance';
 }> = ({ snapshot, layout, myId, spectateTargetId, graphicsQuality }) => {
   const { camera, scene, gl } = useThree();
+  const selectedVariants = useGameStore((s) => s.progression.selectedVariants);
   const keysRef = useRef<Record<string, boolean>>({});
   const seqRef = useRef(0);
   const lastSendRef = useRef(0);
@@ -521,6 +522,8 @@ const SceneController: React.FC<{
             hitFlash={p.hitFlashUntil > now}
             isPanic={isPanic}
             isLocal={p.id === myId}
+            variant={selectedVariants[p.characterId] ?? 'A'}
+            detailLevel={graphicsQuality}
           />
         </group>
       ))}
@@ -537,6 +540,8 @@ const SceneController: React.FC<{
             type={enemy.type}
             state={enemy.state}
             highlighted={enemyHighlighted}
+            variant={selectedVariants[enemy.type] ?? 'A'}
+            detailLevel={graphicsQuality}
           />
         </group>
       ))}

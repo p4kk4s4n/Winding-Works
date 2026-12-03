@@ -32,6 +32,9 @@ export default defineConfig({
           ) {
             return 'r3f';
           }
+          if (id.includes('peerjs')) {
+            return 'rtc';
+          }
           if (
             id.includes('/react/') ||
             id.includes('/react-dom/') ||

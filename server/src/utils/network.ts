@@ -1,21 +1,28 @@
 import os from 'os';
 
-export function getLanIPv4Address(): string {
+const VIRTUAL_KEYWORDS = [
+  'virtual',
+  'vmware',
+  'vbox',
+  'wsl',
+  'hyper-v',
+  'vethernet',
+  'docker',
+  'tailscale',
+  'loopback',
+  'nordlynx',
+  'zerotier',
+  'hamachi',
+];
+
+export function getLanIPv4Candidates(): string[] {
   const interfaces = os.networkInterfaces();
   const candidates: { address: string; priority: number }[] = [];
 
   for (const [name, addrs] of Object.entries(interfaces)) {
     if (!addrs) continue;
     const lower = name.toLowerCase();
-    // Skip virtual adapters when a real Wi-Fi/Ethernet adapter is available
-    const isVirtual =
-      lower.includes('virtual') ||
-      lower.includes('vmware') ||
-      lower.includes('vbox') ||
-      lower.includes('wsl') ||
-      lower.includes('hyper-v') ||
-      lower.includes('docker') ||
-      lower.includes('tailscale');
+    const isVirtual = VIRTUAL_KEYWORDS.some((kw) => lower.includes(kw));
 
     for (const info of addrs) {
       if (info.family !== 'IPv4' || info.internal) continue;
@@ -30,7 +37,19 @@ export function getLanIPv4Address(): string {
   }
 
   candidates.sort((a, b) => a.priority - b.priority);
-  return candidates[0]?.address ?? '127.0.0.1';
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const c of candidates) {
+    if (!seen.has(c.address)) {
+      seen.add(c.address);
+      unique.push(c.address);
+    }
+  }
+  return unique.length > 0 ? unique : ['127.0.0.1'];
+}
+
+export function getLanIPv4Address(): string {
+  return getLanIPv4Candidates()[0] ?? '127.0.0.1';
 }
 
 export function printLanStartupBanner(ip: string, port: number): void {

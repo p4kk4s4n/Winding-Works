@@ -6,6 +6,7 @@ import {
   SHOP_ITEMS,
   SHOP_ITEM_LIST,
   TRINKETS,
+  computeRunRewards,
   getCharacterMaxStamina,
   getLobbyLayout,
   getPlayerExtractionRate,
@@ -19,6 +20,7 @@ import type {
   CharacterId,
   DecoyState,
   DynamoCoreState,
+  EnemyType,
   FloorLayout,
   FloorPickupState,
   GamePhase,
@@ -41,9 +43,13 @@ import { generateFloor } from '../../../shared/sim/FloorGenerator';
 export interface LocalEngineCallbacks {
   onLayout: (layout: FloorLayout, hash: string) => void;
   onSnapshot: (snapshot: GameSnapshot) => void;
-  onSkillCheck: (prompt: SkillCheckPrompt) => void;
+  onSkillCheck: (targetPlayerId: string, prompt: SkillCheckPrompt) => void;
   onSound: (sound: SoundEventPayload) => void;
-  onPickupNotice: (label: string) => void;
+  onPickupNotice: (targetPlayerId: string, label: string) => void;
+}
+
+interface InternalSkillCheck extends SkillCheckPrompt {
+  playerId: string;
 }
 
 export class LocalGameEngine {
@@ -73,12 +79,16 @@ export class LocalGameEngine {
   private botMemories: Map<string, BotMemory> = new Map();
   private playerInvulnUntil: Map<string, number> = new Map();
   private nextSkillCheckAt: Map<string, number> = new Map();
-  private pendingSkillCheck: SkillCheckPrompt | null = null;
+  private pendingSkillChecks: Map<string, InternalSkillCheck> = new Map();
+  private floorEncounteredTypes: Set<EnemyType> = new Set();
   private runStats: RunStats = {
     coresCompleted: 0,
     capsulesCollected: { jack: 0, hound: 0, marionette: 0 },
     floorsCleared: 0,
     sparkShardsEarned: 0,
+    perfectSkillChecks: 0,
+    encounters: { jack: 0, hound: 0, marionette: 0 },
+    floorsClearedWithEnemy: { jack: 0, hound: 0, marionette: 0 },
   };
   private intervalHandle: number | null = null;
   private lastTickTime = Date.now();
@@ -118,9 +128,47 @@ export class LocalGameEngine {
     }
   }
 
-  public setCharacter(characterId: CharacterId): void {
+  public getCurrentLayoutPayload(): { layout: FloorLayout; hash: string } {
+    return { layout: this.layout, hash: this.layoutHash };
+  }
+
+  public addHumanPlayer(
+    id: string,
+    name: string,
+    characterId: CharacterId = 'pip'
+  ): void {
+    const cleanName = name.trim().slice(0, 16) || 'Guest';
+    const validChar: CharacterId = CHARACTERS[characterId] ? characterId : 'pip';
+    if (!this.players.has(id)) {
+      const player = this.createPlayer(id, cleanName, false, validChar);
+      if (this.phase !== 'lobby') {
+        player.alive = false;
+        player.animationState = 'dead';
+      }
+      this.players.set(id, player);
+      this.inputs.set(id, {
+        seq: 0,
+        moveX: 0,
+        moveZ: 0,
+        sprint: false,
+        crouch: false,
+        yaw: 0,
+        interacting: false,
+      });
+    }
+    this.emitSnapshot();
+  }
+
+  public removeHumanPlayer(id: string): void {
+    if (id === this.localId) return;
+    this.players.delete(id);
+    this.inputs.delete(id);
+    this.pendingSkillChecks.delete(id);
+  }
+
+  public setCharacter(characterId: CharacterId, playerId = this.localId): void {
     if (this.phase !== 'lobby') return;
-    const p = this.players.get(this.localId);
+    const p = this.players.get(playerId);
     if (!p || !CHARACTERS[characterId]) return;
     const def = CHARACTERS[characterId];
     p.characterId = characterId;
@@ -131,9 +179,9 @@ export class LocalGameEngine {
     p.lumaGlow = characterId === 'luma';
   }
 
-  public setTrinkets(trinkets: TrinketId[]): void {
+  public setTrinkets(trinkets: TrinketId[], playerId = this.localId): void {
     if (this.phase !== 'lobby') return;
-    const p = this.players.get(this.localId);
+    const p = this.players.get(playerId);
     if (!p) return;
     const unique = Array.from(new Set(trinkets))
       .filter((t) => Boolean(TRINKETS[t]))
@@ -149,13 +197,22 @@ export class LocalGameEngine {
     this.syncBots();
   }
 
-  public setInput(input: PlayerInput): void {
-    this.inputs.set(this.localId, input);
+  public setInput(input: PlayerInput, playerId = this.localId): void {
+    if (!this.players.has(playerId)) return;
+    this.inputs.set(playerId, {
+      seq: Number(input?.seq) || 0,
+      moveX: Math.max(-1, Math.min(1, Number(input?.moveX) || 0)),
+      moveZ: Math.max(-1, Math.min(1, Number(input?.moveZ) || 0)),
+      sprint: Boolean(input?.sprint),
+      crouch: Boolean(input?.crouch),
+      yaw: Number(input?.yaw) || 0,
+      interacting: Boolean(input?.interacting),
+    });
   }
 
-  public activateAbility(): void {
+  public activateAbility(playerId = this.localId): void {
     if (this.phase !== 'playing' && this.phase !== 'panic') return;
-    const p = this.players.get(this.localId);
+    const p = this.players.get(playerId);
     if (!p || !p.alive) return;
     const def = CHARACTERS[p.characterId];
     if (def.abilityType === 'passive' || p.abilityCooldown > 0) return;
@@ -219,9 +276,9 @@ export class LocalGameEngine {
     this.callbacks.onSound({ type: 'ability', x: p.x, z: p.z });
   }
 
-  public useItem(slotIndex: number): void {
+  public useItem(slotIndex: number, playerId = this.localId): void {
     if (this.phase !== 'playing' && this.phase !== 'panic') return;
-    const p = this.players.get(this.localId);
+    const p = this.players.get(playerId);
     if (!p || !p.alive) return;
     const itemId = p.inventory[slotIndex];
     if (!itemId) return;
@@ -248,23 +305,27 @@ export class LocalGameEngine {
     this.callbacks.onSound({ type: 'ability', x: p.x, z: p.z });
   }
 
-  public submitSkillCheck(promptId: string, result: 'good' | 'perfect' | 'fail'): void {
-    const p = this.players.get(this.localId);
-    if (!p || !this.pendingSkillCheck || this.pendingSkillCheck.id !== promptId) return;
-    const coreId = this.pendingSkillCheck.coreId;
-    this.pendingSkillCheck = null;
-    this.applySkillCheckOutcome(p, coreId, result, Date.now());
+  public submitSkillCheck(
+    promptId: string,
+    result: 'good' | 'perfect' | 'fail',
+    playerId = this.localId
+  ): void {
+    const p = this.players.get(playerId);
+    const pending = this.pendingSkillChecks.get(playerId);
+    if (!p || !pending || pending.id !== promptId) return;
+    this.pendingSkillChecks.delete(playerId);
+    this.applySkillCheckOutcome(p, pending.coreId, result, Date.now());
   }
 
-  public castVote(perkId: PerkCardId): void {
+  public castVote(perkId: PerkCardId, playerId = this.localId): void {
     if (this.phase !== 'intermission_vote' || !this.voteState) return;
     if (!this.voteState.options.includes(perkId)) return;
-    this.voteState.votes[this.localId] = perkId;
+    this.voteState.votes[playerId] = perkId;
   }
 
-  public buyShopItem(itemId: ShopItemId): void {
+  public buyShopItem(itemId: ShopItemId, playerId = this.localId): void {
     if (this.phase !== 'intermission_shop') return;
-    const p = this.players.get(this.localId);
+    const p = this.players.get(playerId);
     const item = SHOP_ITEMS[itemId];
     if (!p || !p.alive || !item || p.brassTokens < item.cost) return;
     const emptySlot = p.inventory.findIndex((s) => s === null);
@@ -274,10 +335,10 @@ export class LocalGameEngine {
     this.callbacks.onSound({ type: 'tick' });
   }
 
-  public markShopReady(): void {
+  public markShopReady(playerId = this.localId): void {
     if (this.phase !== 'intermission_shop' || !this.shopState) return;
-    if (!this.shopState.readyPlayerIds.includes(this.localId)) {
-      this.shopState.readyPlayerIds.push(this.localId);
+    if (!this.shopState.readyPlayerIds.includes(playerId)) {
+      this.shopState.readyPlayerIds.push(playerId);
     }
   }
 
@@ -300,6 +361,8 @@ export class LocalGameEngine {
     this.liftCountdown = null;
     this.panicEndsAt = null;
     this.vexPingUntil = 0;
+    this.pendingSkillChecks.clear();
+    this.floorEncounteredTypes.clear();
 
     for (const p of this.players.values()) {
       const def = CHARACTERS[p.characterId];
@@ -442,11 +505,16 @@ export class LocalGameEngine {
     }
 
     if (this.phase === 'lobby') {
-      const me = this.players.get(this.localId);
-      if (me?.inLift) {
+      const humans = Array.from(this.players.values()).filter((p) => !p.isBot);
+      const anyInLift = humans.some((p) => p.inLift);
+      const allInLift = humans.length > 0 && humans.every((p) => p.inLift);
+      if (anyInLift) {
         if (this.liftCountdown === null) {
-          this.liftCountdown = 3;
+          this.liftCountdown = humans.length > 1 ? 12 : 3;
           this.callbacks.onSound({ type: 'lift_bell' });
+        }
+        if (allInLift && this.liftCountdown > 3) {
+          this.liftCountdown = 3;
         }
         this.liftCountdown = Math.max(0, this.liftCountdown - dt);
         if (this.liftCountdown <= 0) {
@@ -576,7 +644,7 @@ export class LocalGameEngine {
           }
           this.callbacks.onSound({ type: 'pickup', x: pickup.x, z: pickup.z });
           if (!player.isBot) {
-            this.callbacks.onPickupNotice(label);
+            this.callbacks.onPickupNotice(player.id, label);
           }
         }
       }
@@ -610,9 +678,9 @@ export class LocalGameEngine {
         }
       }
 
-      if (!player.isExtracting && !player.isBot) {
-        this.pendingSkillCheck = null;
-      } else if (!player.isBot && !this.pendingSkillCheck) {
+      if (!player.isExtracting) {
+        this.pendingSkillChecks.delete(player.id);
+      } else if (!player.isBot && !this.pendingSkillChecks.has(player.id)) {
         const nextAt = this.nextSkillCheckAt.get(player.id) ?? 0;
         if (nextAt === 0) {
           this.nextSkillCheckAt.set(player.id, now + 3800 + Math.random() * 2500);
@@ -641,6 +709,9 @@ export class LocalGameEngine {
       capsulesCollected: { jack: 0, hound: 0, marionette: 0 },
       floorsCleared: 0,
       sparkShardsEarned: 0,
+      perfectSkillChecks: 0,
+      encounters: { jack: 0, hound: 0, marionette: 0 },
+      floorsClearedWithEnemy: { jack: 0, hound: 0, marionette: 0 },
     };
 
     for (const p of this.players.values()) {
@@ -685,8 +756,9 @@ export class LocalGameEngine {
     this.panicEndsAt = null;
     this.voteState = null;
     this.shopState = null;
-    this.pendingSkillCheck = null;
+    this.pendingSkillChecks.clear();
     this.nextSkillCheckAt.clear();
+    this.floorEncounteredTypes.clear();
 
     let idx = 0;
     for (const player of this.players.values()) {
@@ -731,7 +803,7 @@ export class LocalGameEngine {
         const extraSec = this.activePerks.includes('lift_delay') ? 10 : 0;
         this.phase = 'panic';
         this.panicEndsAt = now + (30 + extraSec) * 1000;
-        this.pendingSkillCheck = null;
+        this.pendingSkillChecks.clear();
         this.callbacks.onSound({ type: 'panic' });
       }
     }
@@ -750,11 +822,24 @@ export class LocalGameEngine {
       (snd) => this.callbacks.onSound(snd)
     );
 
+    for (const enemy of this.enemies) {
+      if (
+        enemy.state === 'chase' &&
+        enemy.targetId &&
+        !this.floorEncounteredTypes.has(enemy.type)
+      ) {
+        const target = this.players.get(enemy.targetId);
+        if (target && !target.isBot) {
+          this.floorEncounteredTypes.add(enemy.type);
+          this.runStats.encounters[enemy.type] =
+            (this.runStats.encounters[enemy.type] ?? 0) + 1;
+        }
+      }
+    }
+
     const livingPlayers = Array.from(this.players.values()).filter((p) => p.alive);
     if (livingPlayers.length === 0) {
-      this.phase = 'gameover';
-      this.runStats.sparkShardsEarned += 8 + this.runStats.coresCompleted * 3;
-      this.pendingSkillCheck = null;
+      this.finishGameOver();
       return;
     }
 
@@ -780,7 +865,7 @@ export class LocalGameEngine {
       if (p.extractingCoreId === core.id) {
         p.isExtracting = false;
         p.extractingCoreId = null;
-        if (!p.isBot) this.pendingSkillCheck = null;
+        this.pendingSkillChecks.delete(p.id);
       }
     }
     this.callbacks.onSound({ type: 'core_done', x: core.x, z: core.z });
@@ -798,14 +883,21 @@ export class LocalGameEngine {
 
     const survivors = Array.from(this.players.values()).filter((p) => p.alive);
     if (survivors.length === 0) {
-      this.phase = 'gameover';
-      this.runStats.sparkShardsEarned += 8 + this.runStats.coresCompleted * 3;
-      this.pendingSkillCheck = null;
+      this.finishGameOver();
       return;
     }
 
     this.runStats.floorsCleared += 1;
-    this.runStats.sparkShardsEarned += 10 + this.floor * 5;
+    const seenOnFloor = new Set(this.enemies.map((e) => e.type));
+    for (const t of seenOnFloor) {
+      this.runStats.floorsClearedWithEnemy[t] =
+        (this.runStats.floorsClearedWithEnemy[t] ?? 0) + 1;
+    }
+    this.runStats.sparkShardsEarned = computeRunRewards(this.runStats, {
+      jack: 0,
+      hound: 0,
+      marionette: 0,
+    }).baseShards;
 
     if (this.floor % 2 === 1) {
       const available = PERK_CARD_LIST.filter((c) => !this.activePerks.includes(c.id));
@@ -829,10 +921,26 @@ export class LocalGameEngine {
 
   private stepVote(now: number): void {
     if (!this.voteState) return;
-    const me = this.players.get(this.localId);
-    const voted = !me?.alive || Boolean(this.voteState.votes[this.localId]);
-    if (now >= this.voteState.endsAt || voted) {
-      const winner = this.voteState.votes[this.localId] ?? this.voteState.options[0];
+    const livingHumans = Array.from(this.players.values()).filter(
+      (p) => !p.isBot && p.alive
+    );
+    const allVoted =
+      livingHumans.length > 0 &&
+      livingHumans.every((p) => Boolean(this.voteState?.votes[p.id]));
+    if (now >= this.voteState.endsAt || allVoted) {
+      const counts = new Map<PerkCardId, number>();
+      for (const opt of this.voteState.options) counts.set(opt, 0);
+      for (const v of Object.values(this.voteState.votes)) {
+        counts.set(v, (counts.get(v) ?? 0) + 1);
+      }
+      let winner = this.voteState.options[0];
+      let best = -1;
+      for (const [opt, c] of counts.entries()) {
+        if (c > best) {
+          best = c;
+          winner = opt;
+        }
+      }
       if (!this.activePerks.includes(winner)) {
         this.activePerks.push(winner);
       }
@@ -853,9 +961,13 @@ export class LocalGameEngine {
 
   private stepShop(now: number): void {
     if (!this.shopState) return;
-    const me = this.players.get(this.localId);
-    const ready = !me?.alive || this.shopState.readyPlayerIds.includes(this.localId);
-    if (now >= this.shopState.endsAt || ready) {
+    const livingHumans = Array.from(this.players.values()).filter(
+      (p) => !p.isBot && p.alive
+    );
+    const allReady =
+      livingHumans.length > 0 &&
+      livingHumans.every((p) => this.shopState?.readyPlayerIds.includes(p.id));
+    if (now >= this.shopState.endsAt || allReady) {
       this.advanceToNextFloor();
     }
   }
@@ -881,8 +993,9 @@ export class LocalGameEngine {
     const perfectSize = Math.min(0.09, safeSize * 0.32);
     const perfectStart = safeStart + safeSize - perfectSize;
 
-    const prompt: SkillCheckPrompt = {
+    const prompt: InternalSkillCheck = {
       id: `sc-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      playerId: player.id,
       coreId: player.extractingCoreId,
       startedAt: now,
       durationMs: 1450,
@@ -892,9 +1005,9 @@ export class LocalGameEngine {
       perfectSize,
     };
 
-    this.pendingSkillCheck = prompt;
+    this.pendingSkillChecks.set(player.id, prompt);
     this.nextSkillCheckAt.set(player.id, now + 5400 + Math.random() * 2800);
-    this.callbacks.onSkillCheck(prompt);
+    this.callbacks.onSkillCheck(player.id, prompt);
   }
 
   private applySkillCheckOutcome(
@@ -910,6 +1023,9 @@ export class LocalGameEngine {
       const extra = this.activePerks.includes('extra_fuse') ? 6 : 0;
       core.progress = Math.min(100, core.progress + 10 + extra);
       player.brassTokens += 10;
+      if (!player.isBot) {
+        this.runStats.perfectSkillChecks += 1;
+      }
       this.callbacks.onSound({ type: 'skill_perfect', x: core.x, z: core.z });
     } else if (result === 'good') {
       core.progress = Math.min(100, core.progress + 3);
@@ -929,6 +1045,16 @@ export class LocalGameEngine {
     if (core.progress >= 100 && !core.completed) {
       this.completeCore(core);
     }
+  }
+
+  private finishGameOver(): void {
+    this.phase = 'gameover';
+    this.runStats.sparkShardsEarned = computeRunRewards(this.runStats, {
+      jack: 0,
+      hound: 0,
+      marionette: 0,
+    }).baseShards;
+    this.pendingSkillChecks.clear();
   }
 
   private emitSnapshot(now = Date.now()): void {

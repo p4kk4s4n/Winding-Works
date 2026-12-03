@@ -15,6 +15,11 @@ import { useGameStore } from './store/useGameStore';
 const GameScene = React.lazy(() =>
   import('./components/scene/GameScene').then((m) => ({ default: m.GameScene }))
 );
+const CharacterShowcase = React.lazy(() =>
+  import('./components/scene/CharacterShowcase').then((m) => ({
+    default: m.CharacterShowcase,
+  }))
+);
 
 const SceneLoadingOverlay: React.FC = () => (
   <div className="absolute inset-0 flex flex-col items-center justify-center bg-[radial-gradient(circle_at_top,_#2c1f18_0%,_#120e0d_75%)] text-center p-6">
@@ -27,6 +32,7 @@ const SceneLoadingOverlay: React.FC = () => (
 export const App: React.FC = () => {
   const joined = useGameStore((s) => s.joined);
   const snapshot = useGameStore((s) => s.snapshot);
+  const showcaseOpen = useGameStore((s) => s.showcaseOpen);
   const checkForUpdates = useGameStore((s) => s.checkForUpdates);
   const initPwaListeners = useGameStore((s) => s.initPwaListeners);
   const setGraphicsQuality = useGameStore((s) => s.setGraphicsQuality);
@@ -67,7 +73,11 @@ export const App: React.FC = () => {
 
   return (
     <AppErrorBoundary scope="app">
-      {!joined || !snapshot ? (
+      {showcaseOpen ? (
+        <Suspense fallback={<SceneLoadingOverlay />}>
+          <CharacterShowcase />
+        </Suspense>
+      ) : !joined || !snapshot ? (
         <div className="w-full h-[100dvh] overflow-hidden">
           <TitleScreen />
           <SettingsModal />

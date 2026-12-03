@@ -7,6 +7,7 @@ import {
   SHOP_ITEMS,
   SHOP_ITEM_LIST,
   TRINKETS,
+  computeRunRewards,
   getCharacterMaxStamina,
   getLobbyLayout,
   getPlayerExtractionRate,
@@ -20,6 +21,7 @@ import type {
   CharacterId,
   DecoyState,
   DynamoCoreState,
+  EnemyType,
   FloorLayout,
   FloorPickupState,
   GamePhase,
@@ -71,11 +73,15 @@ export class GameEngine {
   private playerInvulnUntil: Map<string, number> = new Map();
   private nextSkillCheckAt: Map<string, number> = new Map();
   private pendingSkillChecks: Map<string, InternalSkillCheck> = new Map();
+  private floorEncounteredTypes: Set<EnemyType> = new Set();
   private runStats: RunStats = {
     coresCompleted: 0,
     capsulesCollected: { jack: 0, hound: 0, marionette: 0 },
     floorsCleared: 0,
     sparkShardsEarned: 0,
+    perfectSkillChecks: 0,
+    encounters: { jack: 0, hound: 0, marionette: 0 },
+    floorsClearedWithEnemy: { jack: 0, hound: 0, marionette: 0 },
   };
   private intervalHandle: NodeJS.Timeout | null = null;
   private lastTickTime = Date.now();
@@ -614,6 +620,9 @@ export class GameEngine {
       capsulesCollected: { jack: 0, hound: 0, marionette: 0 },
       floorsCleared: 0,
       sparkShardsEarned: 0,
+      perfectSkillChecks: 0,
+      encounters: { jack: 0, hound: 0, marionette: 0 },
+      floorsClearedWithEnemy: { jack: 0, hound: 0, marionette: 0 },
     };
 
     for (const player of this.players.values()) {
@@ -664,6 +673,7 @@ export class GameEngine {
     this.shopState = null;
     this.pendingSkillChecks.clear();
     this.nextSkillCheckAt.clear();
+    this.floorEncounteredTypes.clear();
 
     // Place all living players inside the Service Lift staging area
     let idx = 0;
@@ -730,6 +740,22 @@ export class GameEngine {
       (snd) => this.emitSound(snd)
     );
 
+    // Track enemy chase encounters once per enemy type per floor
+    for (const enemy of this.enemies) {
+      if (
+        enemy.state === 'chase' &&
+        enemy.targetId &&
+        !this.floorEncounteredTypes.has(enemy.type)
+      ) {
+        const target = this.players.get(enemy.targetId);
+        if (target && !target.isBot) {
+          this.floorEncounteredTypes.add(enemy.type);
+          this.runStats.encounters[enemy.type] =
+            (this.runStats.encounters[enemy.type] ?? 0) + 1;
+        }
+      }
+    }
+
     // Check total party wipe
     const livingPlayers = Array.from(this.players.values()).filter((p) => p.alive);
     if (livingPlayers.length === 0) {
@@ -784,7 +810,16 @@ export class GameEngine {
     }
 
     this.runStats.floorsCleared += 1;
-    this.runStats.sparkShardsEarned += 10 + this.floor * 5;
+    const seenOnFloor = new Set(this.enemies.map((e) => e.type));
+    for (const t of seenOnFloor) {
+      this.runStats.floorsClearedWithEnemy[t] =
+        (this.runStats.floorsClearedWithEnemy[t] ?? 0) + 1;
+    }
+    this.runStats.sparkShardsEarned = computeRunRewards(this.runStats, {
+      jack: 0,
+      hound: 0,
+      marionette: 0,
+    }).baseShards;
 
     // Odd floors: Team Card Vote; Even floors: Clockmaker's Lift Shop
     if (this.floor % 2 === 1) {
@@ -1038,6 +1073,9 @@ export class GameEngine {
       const extra = this.activePerks.includes('extra_fuse') ? 6 : 0;
       core.progress = Math.min(100, core.progress + 10 + extra);
       player.brassTokens += 10;
+      if (!player.isBot) {
+        this.runStats.perfectSkillChecks += 1;
+      }
       this.emitSound({ type: 'skill_perfect', x: core.x, z: core.z });
     } else if (result === 'good') {
       core.progress = Math.min(100, core.progress + 3);
@@ -1062,7 +1100,11 @@ export class GameEngine {
 
   private finishGameOver(): void {
     this.phase = 'gameover';
-    this.runStats.sparkShardsEarned += 8 + this.runStats.coresCompleted * 3;
+    this.runStats.sparkShardsEarned = computeRunRewards(this.runStats, {
+      jack: 0,
+      hound: 0,
+      marionette: 0,
+    }).baseShards;
     this.pendingSkillChecks.clear();
   }
 

@@ -84,9 +84,15 @@ export class WebRtcHostSession {
         const msg = raw as HostInboundMsg;
         if (!msg || typeof msg !== 'object') return;
         switch (msg.type) {
-          case 'join':
-            this.engine.addHumanPlayer(playerId, msg.name, msg.characterId);
+          case 'join': {
+            const joined = this.engine.addHumanPlayer(playerId, msg.name, msg.characterId);
+            if (!joined) {
+              conn.close();
+              this.conns.delete(playerId);
+              this.onPeerCountChange?.(this.conns.size);
+            }
             break;
+          }
           case 'input':
             this.engine.setInput(msg.input, playerId);
             break;

@@ -1,6 +1,7 @@
 import {
   CHARACTERS,
   CHARACTER_LIST,
+  MAX_PARTY_SIZE,
   PERK_CARD_LIST,
   PLAYER_RADIUS,
   SHOP_ITEMS,
@@ -132,11 +133,26 @@ export class LocalGameEngine {
     return { layout: this.layout, hash: this.layoutHash };
   }
 
+  public getHumanCount(): number {
+    let humans = 0;
+    for (const p of this.players.values()) {
+      if (!p.isBot) humans++;
+    }
+    return humans;
+  }
+
+  public isFullForNewHuman(id: string): boolean {
+    return !this.players.has(id) && this.getHumanCount() >= MAX_PARTY_SIZE;
+  }
+
   public addHumanPlayer(
     id: string,
     name: string,
     characterId: CharacterId = 'pip'
-  ): void {
+  ): boolean {
+    if (this.isFullForNewHuman(id)) {
+      return false;
+    }
     const cleanName = name.trim().slice(0, 16) || 'Guest';
     const validChar: CharacterId = CHARACTERS[characterId] ? characterId : 'pip';
     if (!this.players.has(id)) {
@@ -156,7 +172,13 @@ export class LocalGameEngine {
         interacting: false,
       });
     }
+    const maxBots = Math.max(0, MAX_PARTY_SIZE - this.getHumanCount());
+    if (this.botCount > maxBots) {
+      this.botCount = maxBots;
+      this.syncBots();
+    }
     this.emitSnapshot();
+    return true;
   }
 
   public removeHumanPlayer(id: string): void {
@@ -164,6 +186,7 @@ export class LocalGameEngine {
     this.players.delete(id);
     this.inputs.delete(id);
     this.pendingSkillChecks.delete(id);
+    this.emitSnapshot();
   }
 
   public setCharacter(characterId: CharacterId, playerId = this.localId): void {
@@ -193,8 +216,10 @@ export class LocalGameEngine {
 
   public setBots(count: number): void {
     if (this.phase !== 'lobby') return;
-    this.botCount = Math.max(0, Math.min(3, Math.floor(count)));
+    const maxBots = Math.max(0, MAX_PARTY_SIZE - this.getHumanCount());
+    this.botCount = Math.max(0, Math.min(maxBots, Math.floor(count)));
     this.syncBots();
+    this.emitSnapshot();
   }
 
   public setInput(input: PlayerInput, playerId = this.localId): void {

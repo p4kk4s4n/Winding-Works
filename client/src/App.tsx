@@ -4,6 +4,7 @@ import { AppErrorBoundary } from './components/ErrorBoundary';
 import { CardVoteOverlay } from './components/hud/CardVoteOverlay';
 import { GameplayHUD } from './components/hud/GameplayHUD';
 import { LobbyHUD } from './components/hud/LobbyHUD';
+import { OfflinePairingModal } from './components/hud/OfflinePairingModal';
 import { RunSummaryModal } from './components/hud/RunSummaryModal';
 import { SettingsModal } from './components/hud/SettingsModal';
 import { ShopOverlay } from './components/hud/ShopOverlay';
@@ -80,6 +81,7 @@ export const App: React.FC = () => {
       ) : !joined || !snapshot ? (
         <div className="w-full h-[100dvh] overflow-hidden">
           <TitleScreen />
+          <OfflinePairingModal />
           <SettingsModal />
         </div>
       ) : (
@@ -114,6 +116,7 @@ export const App: React.FC = () => {
           <CardVoteOverlay />
           <ShopOverlay />
           <RunSummaryModal />
+          <OfflinePairingModal />
           <TouchControls />
           <SettingsModal />
         </div>

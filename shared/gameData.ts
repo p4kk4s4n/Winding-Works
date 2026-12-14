@@ -429,6 +429,7 @@ export function computeRunRewards(
   };
 }
 
+export const MAX_PARTY_SIZE = 4;
 export const PLAYER_RADIUS = 0.48;
 
 export function getCharacterMaxStamina(

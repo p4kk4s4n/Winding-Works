@@ -2,6 +2,7 @@ import { Server, Socket } from 'socket.io';
 import {
   CHARACTERS,
   CHARACTER_LIST,
+  MAX_PARTY_SIZE,
   PERK_CARD_LIST,
   PLAYER_RADIUS,
   SHOP_ITEMS,
@@ -47,6 +48,8 @@ interface InternalSkillCheck extends SkillCheckPrompt {
 
 export class GameEngine {
   private io: Server;
+  public readonly roomCode: string;
+  public readonly roomKey: string;
   private tickCount = 0;
   private phase: GamePhase = 'lobby';
   private floor = 0;
@@ -86,9 +89,23 @@ export class GameEngine {
   private intervalHandle: NodeJS.Timeout | null = null;
   private lastTickTime = Date.now();
 
-  constructor(io: Server) {
+  constructor(io: Server, roomCode = 'MAIN') {
     this.io = io;
+    this.roomCode = roomCode;
+    this.roomKey = `room:${roomCode}`;
     this.syncBots();
+  }
+
+  public getHumanCount(): number {
+    let count = 0;
+    for (const p of this.players.values()) {
+      if (!p.isBot) count++;
+    }
+    return count;
+  }
+
+  public isFullForNewHuman(socketId: string): boolean {
+    return !this.players.has(socketId) && this.getHumanCount() >= MAX_PARTY_SIZE;
   }
 
   public start(): void {
@@ -104,177 +121,250 @@ export class GameEngine {
     }
   }
 
-  public registerSocket(socket: Socket): void {
-    socket.on('player:join', (payload: { name?: string; characterId?: CharacterId }) => {
-      const cleanName = (payload?.name ?? 'Tinker').trim().slice(0, 16) || 'Tinker';
-      const charId: CharacterId =
-        payload?.characterId && CHARACTERS[payload.characterId]
-          ? payload.characterId
-          : 'pip';
+  public joinPlayer(
+    socket: Socket,
+    payload?: { name?: string; characterId?: CharacterId }
+  ): boolean {
+    if (this.isFullForNewHuman(socket.id)) {
+      return false;
+    }
+    const cleanName = (payload?.name ?? 'Tinker').trim().slice(0, 16) || 'Tinker';
+    const charId: CharacterId =
+      payload?.characterId && CHARACTERS[payload.characterId]
+        ? payload.characterId
+        : 'pip';
 
-      if (!this.hostId) {
-        this.hostId = socket.id;
+    if (!this.hostId) {
+      this.hostId = socket.id;
+    }
+
+    const existing = this.players.get(socket.id);
+    if (!existing) {
+      const player = this.createPlayer(socket.id, cleanName, false, charId);
+      // If joining mid-run, spawn alive only in lobby; mid-floor joins spectate until next floor
+      if (this.phase !== 'lobby') {
+        player.alive = false;
+        player.animationState = 'dead';
       }
+      this.players.set(socket.id, player);
+      this.inputs.set(socket.id, {
+        seq: 0,
+        moveX: 0,
+        moveZ: 0,
+        sprint: false,
+        crouch: false,
+        yaw: 0,
+        interacting: false,
+      });
+    }
 
-      const existing = this.players.get(socket.id);
-      if (!existing) {
-        const player = this.createPlayer(socket.id, cleanName, false, charId);
-        // If joining mid-run, spawn alive only in lobby; mid-floor joins spectate until next floor
-        if (this.phase !== 'lobby') {
-          player.alive = false;
-          player.animationState = 'dead';
-        }
-        this.players.set(socket.id, player);
-        this.inputs.set(socket.id, {
-          seq: 0,
-          moveX: 0,
-          moveZ: 0,
-          sprint: false,
-          crouch: false,
-          yaw: 0,
-          interacting: false,
-        });
+    const maxBots = Math.max(0, MAX_PARTY_SIZE - this.getHumanCount());
+    if (this.botCount > maxBots) {
+      this.botCount = maxBots;
+      this.syncBots();
+    }
+
+    socket.emit('game:layout', { layout: this.layout, hash: this.layoutHash });
+    this.emitSnapshot();
+    return true;
+  }
+
+  public quickSolo(
+    socket: Socket,
+    payload?: { name?: string; characterId?: CharacterId }
+  ): boolean {
+    if (this.isFullForNewHuman(socket.id)) {
+      return false;
+    }
+    const cleanName = (payload?.name ?? 'Player 1').trim().slice(0, 16) || 'Player 1';
+    const charId: CharacterId =
+      payload?.characterId && CHARACTERS[payload.characterId]
+        ? payload.characterId
+        : 'pip';
+
+    if (!this.hostId) this.hostId = socket.id;
+    if (!this.players.has(socket.id)) {
+      const player = this.createPlayer(socket.id, cleanName, false, charId);
+      this.players.set(socket.id, player);
+      this.inputs.set(socket.id, {
+        seq: 0,
+        moveX: 0,
+        moveZ: 0,
+        sprint: false,
+        crouch: false,
+        yaw: 0,
+        interacting: false,
+      });
+    }
+
+    const maxBots = Math.max(0, MAX_PARTY_SIZE - this.getHumanCount());
+    if (this.phase === 'lobby') {
+      this.botCount = Math.min(maxBots, Math.max(2, this.botCount));
+      this.syncBots();
+      this.startNewRun();
+    } else {
+      if (this.botCount > maxBots) {
+        this.botCount = maxBots;
+        this.syncBots();
       }
-
       socket.emit('game:layout', { layout: this.layout, hash: this.layoutHash });
       this.emitSnapshot();
-    });
+    }
+    return true;
+  }
 
+  public setCharacter(socketId: string, characterId: CharacterId): void {
+    if (this.phase !== 'lobby') return;
+    const player = this.players.get(socketId);
+    if (!player || !CHARACTERS[characterId]) return;
+    const def = CHARACTERS[characterId];
+    player.characterId = characterId;
+    player.maxHearts = def.hearts;
+    player.hearts = def.hearts;
+    player.maxStamina = getCharacterMaxStamina(
+      characterId,
+      player.trinkets,
+      this.activePerks
+    );
+    player.stamina = player.maxStamina;
+    player.lumaGlow = characterId === 'luma';
+  }
+
+  public setTrinkets(socketId: string, trinkets: TrinketId[]): void {
+    if (this.phase !== 'lobby' || !Array.isArray(trinkets)) return;
+    const player = this.players.get(socketId);
+    if (!player) return;
+    const unique = Array.from(new Set(trinkets))
+      .filter((t) => Boolean(TRINKETS[t]))
+      .slice(0, 2);
+    player.trinkets = unique;
+    player.maxStamina = getCharacterMaxStamina(
+      player.characterId,
+      unique,
+      this.activePerks
+    );
+    player.stamina = player.maxStamina;
+  }
+
+  public setBots(count: number): void {
+    if (this.phase !== 'lobby') return;
+    const maxBots = Math.max(0, MAX_PARTY_SIZE - this.getHumanCount());
+    this.botCount = Math.max(0, Math.min(maxBots, Math.floor(count)));
+    this.syncBots();
+  }
+
+  public handleInput(socketId: string, input: PlayerInput): void {
+    if (!this.players.has(socketId)) return;
+    this.inputs.set(socketId, {
+      seq: Number(input?.seq) || 0,
+      moveX: Math.max(-1, Math.min(1, Number(input?.moveX) || 0)),
+      moveZ: Math.max(-1, Math.min(1, Number(input?.moveZ) || 0)),
+      sprint: Boolean(input?.sprint),
+      crouch: Boolean(input?.crouch),
+      yaw: Number(input?.yaw) || 0,
+      interacting: Boolean(input?.interacting),
+    });
+  }
+
+  public handleAbility(socketId: string): void {
+    this.activateAbility(socketId);
+  }
+
+  public handleUseItem(socketId: string, slotIndex: number): void {
+    this.useInventoryItem(socketId, slotIndex);
+  }
+
+  public submitSkillCheck(
+    socketId: string,
+    payload?: { id?: string; result?: 'good' | 'perfect' | 'fail' }
+  ): void {
+    if (!payload?.id || !payload?.result) return;
+    this.handleSkillCheckResult(socketId, payload.id, payload.result);
+  }
+
+  public castVote(socketId: string, perkId: PerkCardId): void {
+    if (this.phase !== 'intermission_vote' || !this.voteState) return;
+    if (!this.voteState.options.includes(perkId)) return;
+    this.voteState.votes[socketId] = perkId;
+  }
+
+  public buyItem(socketId: string, itemId: ShopItemId): void {
+    this.buyShopItem(socketId, itemId);
+  }
+
+  public readyShop(socketId: string): void {
+    if (this.phase !== 'intermission_shop' || !this.shopState) return;
+    if (!this.shopState.readyPlayerIds.includes(socketId)) {
+      this.shopState.readyPlayerIds.push(socketId);
+    }
+  }
+
+  public returnLobby(): void {
+    if (this.phase === 'gameover') {
+      this.resetToLobby();
+    }
+  }
+
+  public removePlayer(socketId: string): void {
+    this.players.delete(socketId);
+    this.inputs.delete(socketId);
+    this.pendingSkillChecks.delete(socketId);
+    if (this.hostId === socketId) {
+      const nextHuman = Array.from(this.players.values()).find((p) => !p.isBot);
+      this.hostId = nextHuman?.id ?? null;
+    }
+    const anyHumans = Array.from(this.players.values()).some((p) => !p.isBot);
+    if (!anyHumans && this.phase !== 'lobby') {
+      this.resetToLobby();
+    }
+  }
+
+  public registerSocket(socket: Socket): void {
+    socket.join(this.roomKey);
+    socket.on('player:join', (payload: { name?: string; characterId?: CharacterId }) => {
+      this.joinPlayer(socket, payload);
+    });
     socket.on('lobby:quickSolo', (payload: { name?: string; characterId?: CharacterId }) => {
-      const cleanName = (payload?.name ?? 'Player 1').trim().slice(0, 16) || 'Player 1';
-      const charId: CharacterId =
-        payload?.characterId && CHARACTERS[payload.characterId]
-          ? payload.characterId
-          : 'pip';
-
-      if (!this.hostId) this.hostId = socket.id;
-      if (!this.players.has(socket.id)) {
-        const player = this.createPlayer(socket.id, cleanName, false, charId);
-        this.players.set(socket.id, player);
-        this.inputs.set(socket.id, {
-          seq: 0,
-          moveX: 0,
-          moveZ: 0,
-          sprint: false,
-          crouch: false,
-          yaw: 0,
-          interacting: false,
-        });
-      }
-
-      if (this.phase === 'lobby') {
-        this.botCount = Math.max(2, this.botCount);
-        this.syncBots();
-        this.startNewRun();
-      } else {
-        socket.emit('game:layout', { layout: this.layout, hash: this.layoutHash });
-        this.emitSnapshot();
-      }
+      this.quickSolo(socket, payload);
     });
-
     socket.on('player:setCharacter', (characterId: CharacterId) => {
-      if (this.phase !== 'lobby') return;
-      const player = this.players.get(socket.id);
-      if (!player || !CHARACTERS[characterId]) return;
-      const def = CHARACTERS[characterId];
-      player.characterId = characterId;
-      player.maxHearts = def.hearts;
-      player.hearts = def.hearts;
-      player.maxStamina = getCharacterMaxStamina(
-        characterId,
-        player.trinkets,
-        this.activePerks
-      );
-      player.stamina = player.maxStamina;
-      player.lumaGlow = characterId === 'luma';
+      this.setCharacter(socket.id, characterId);
     });
-
     socket.on('player:setTrinkets', (trinkets: TrinketId[]) => {
-      if (this.phase !== 'lobby' || !Array.isArray(trinkets)) return;
-      const player = this.players.get(socket.id);
-      if (!player) return;
-      const unique = Array.from(new Set(trinkets))
-        .filter((t) => Boolean(TRINKETS[t]))
-        .slice(0, 2);
-      player.trinkets = unique;
-      player.maxStamina = getCharacterMaxStamina(
-        player.characterId,
-        unique,
-        this.activePerks
-      );
-      player.stamina = player.maxStamina;
+      this.setTrinkets(socket.id, trinkets);
     });
-
     socket.on('lobby:setBots', (count: number) => {
-      if (this.phase !== 'lobby') return;
-      this.botCount = Math.max(0, Math.min(3, Math.floor(count)));
-      this.syncBots();
+      this.setBots(count);
     });
-
     socket.on('player:input', (input: PlayerInput) => {
-      if (!this.players.has(socket.id)) return;
-      this.inputs.set(socket.id, {
-        seq: Number(input?.seq) || 0,
-        moveX: Math.max(-1, Math.min(1, Number(input?.moveX) || 0)),
-        moveZ: Math.max(-1, Math.min(1, Number(input?.moveZ) || 0)),
-        sprint: Boolean(input?.sprint),
-        crouch: Boolean(input?.crouch),
-        yaw: Number(input?.yaw) || 0,
-        interacting: Boolean(input?.interacting),
-      });
+      this.handleInput(socket.id, input);
     });
-
     socket.on('player:ability', () => {
-      this.activateAbility(socket.id);
+      this.handleAbility(socket.id);
     });
-
     socket.on('player:useItem', (slotIndex: number) => {
-      this.useInventoryItem(socket.id, slotIndex);
+      this.handleUseItem(socket.id, slotIndex);
     });
-
     socket.on(
       'player:skillCheckResult',
       (payload: { id: string; result: 'good' | 'perfect' | 'fail' }) => {
-        this.handleSkillCheckResult(socket.id, payload?.id, payload?.result);
+        this.submitSkillCheck(socket.id, payload);
       }
     );
-
     socket.on('vote:cast', (perkId: PerkCardId) => {
-      if (this.phase !== 'intermission_vote' || !this.voteState) return;
-      if (!this.voteState.options.includes(perkId)) return;
-      this.voteState.votes[socket.id] = perkId;
+      this.castVote(socket.id, perkId);
     });
-
     socket.on('shop:buy', (itemId: ShopItemId) => {
-      this.buyShopItem(socket.id, itemId);
+      this.buyItem(socket.id, itemId);
     });
-
     socket.on('shop:ready', () => {
-      if (this.phase !== 'intermission_shop' || !this.shopState) return;
-      if (!this.shopState.readyPlayerIds.includes(socket.id)) {
-        this.shopState.readyPlayerIds.push(socket.id);
-      }
+      this.readyShop(socket.id);
     });
-
     socket.on('game:returnLobby', () => {
-      if (this.phase === 'gameover') {
-        this.resetToLobby();
-      }
+      this.returnLobby();
     });
-
     socket.on('disconnect', () => {
-      this.players.delete(socket.id);
-      this.inputs.delete(socket.id);
-      this.pendingSkillChecks.delete(socket.id);
-      if (this.hostId === socket.id) {
-        const nextHuman = Array.from(this.players.values()).find((p) => !p.isBot);
-        this.hostId = nextHuman?.id ?? null;
-      }
-      // If everyone left during an active run, reset cleanly to lobby
-      const anyHumans = Array.from(this.players.values()).some((p) => !p.isBot);
-      if (!anyHumans && this.phase !== 'lobby') {
-        this.resetToLobby();
-      }
+      this.removePlayer(socket.id);
     });
   }
 
@@ -690,7 +780,7 @@ export class GameEngine {
       idx++;
     }
 
-    this.io.emit('game:layout', { layout: this.layout, hash: this.layoutHash });
+    this.io.to(this.roomKey).emit('game:layout', { layout: this.layout, hash: this.layoutHash });
     this.emitSound({ type: 'lift_bell' });
   }
 
@@ -1146,12 +1236,12 @@ export class GameEngine {
       p.animationState = 'idle';
     }
 
-    this.io.emit('game:layout', { layout: this.layout, hash: this.layoutHash });
+    this.io.to(this.roomKey).emit('game:layout', { layout: this.layout, hash: this.layoutHash });
     this.emitSnapshot();
   }
 
   private emitSound(sound: SoundEventPayload): void {
-    this.io.emit('game:sound', sound);
+    this.io.to(this.roomKey).emit('game:sound', sound);
   }
 
   private emitSnapshot(now = Date.now()): void {
@@ -1189,6 +1279,6 @@ export class GameEngine {
       botCount: this.botCount,
       runStats: this.runStats,
     };
-    this.io.emit('game:snapshot', snapshot);
+    this.io.to(this.roomKey).emit('game:snapshot', snapshot);
   }
 }

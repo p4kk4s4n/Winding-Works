@@ -1834,7 +1834,7 @@ export const CharacterMesh: React.FC<CharacterMeshProps> = ({
 
       {/* Hide overhead name tag over your OWN local character so it never blocks Skill Checks */}
       {showLabel && name && !isLocal && (
-        <Html position={[0, 1.68, 0]} center distanceFactor={14}>
+        <Html position={[0, 1.68, 0]} center distanceFactor={14} zIndexRange={[10, 0]}>
           <div className="px-2 py-0.5 rounded-full bg-black/70 border border-amber-400/40 text-[11px] font-semibold text-amber-100 whitespace-nowrap pointer-events-none shadow">
             {name}
           </div>

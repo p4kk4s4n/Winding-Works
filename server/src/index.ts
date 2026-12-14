@@ -4,7 +4,7 @@ import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { Server } from 'socket.io';
-import { GameEngine } from './game/GameEngine';
+import { LanRoomManager } from './game/LanRoomManager';
 import {
   getLanIPv4Address,
   getLanIPv4Candidates,
@@ -94,11 +94,10 @@ const io = new Server(server, {
   },
 });
 
-const engine = new GameEngine(io);
-engine.start();
+const roomManager = new LanRoomManager(io, PORT);
 
 io.on('connection', (socket) => {
-  engine.registerSocket(socket);
+  roomManager.registerSocket(socket);
 });
 
 server.listen(PORT, '0.0.0.0', () => {

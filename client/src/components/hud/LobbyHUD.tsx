@@ -9,6 +9,7 @@ import {
   Eye,
   Heart,
   Lock,
+  QrCode,
   Radio,
   Settings,
   Sparkles,
@@ -21,10 +22,12 @@ import {
   CHARACTERS,
   CHARACTER_LIST,
   ENEMY_ARCHETYPES,
+  MAX_PARTY_SIZE,
   TRINKET_LIST,
 } from '../../../../shared/gameData';
 import type { CharacterId, EnemyType } from '../../../../shared/types';
 import { isTouchLayoutActive, useGameStore } from '../../store/useGameStore';
+import { copyTextSafe } from '../../utils/clipboard';
 import { getCharacterUnlockStatus } from '../../utils/progression';
 
 export const LobbyHUD: React.FC = () => {
@@ -46,6 +49,7 @@ export const LobbyHUD: React.FC = () => {
   const toggleMute = useGameStore((s) => s.toggleMute);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
   const setShowcaseOpen = useGameStore((s) => s.setShowcaseOpen);
+  const setOfflinePairingOpen = useGameStore((s) => s.setOfflinePairingOpen);
   const touchControlsMode = useGameStore((s) => s.touchControlsMode);
   const detectedTouch = useGameStore((s) => s.detectedTouch);
   const drawerOpen = useGameStore((s) => s.lobbyDrawerOpen);
@@ -81,10 +85,19 @@ export const LobbyHUD: React.FC = () => {
     roomShareUrl ?? lanInfo?.url ?? `${window.location.origin}${window.location.pathname}`;
   const isRtcHost = connectionMode === 'webrtc_host' && roomCode;
   const isRtcPeer = connectionMode === 'webrtc_peer' && roomCode;
-  const canControlBots = connectionMode === 'solo' || connectionMode === 'webrtc_host' || connectionMode === 'lan';
+  const isOfflineHost = connectionMode === 'offline_rtc_host' && roomCode;
+  const isOfflinePeer = connectionMode === 'offline_rtc_peer' && roomCode;
+  const isLanRoom = connectionMode === 'lan' && Boolean(roomCode);
+  const humanCount = snapshot.players.filter((p) => !p.isBot).length;
+  const maxBots = Math.max(0, MAX_PARTY_SIZE - humanCount);
+  const canControlBots =
+    connectionMode === 'solo' ||
+    connectionMode === 'webrtc_host' ||
+    connectionMode === 'offline_rtc_host' ||
+    connectionMode === 'lan';
 
   const copyInvite = () => {
-    navigator.clipboard?.writeText(joinShareTarget).catch(() => {});
+    void copyTextSafe(joinShareTarget);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
@@ -97,13 +110,19 @@ export const LobbyHUD: React.FC = () => {
           <div className="flex items-center gap-2 sm:gap-3">
             <div>
               <div className="text-[10px] sm:text-xs uppercase tracking-wider text-amber-300/80 font-semibold">
-                {isRtcHost
-                  ? `Hosting Co-Op Room ${roomCode}`
-                  : isRtcPeer
-                    ? `Joined Co-Op Room ${roomCode}`
-                    : connectionMode === 'lan'
-                      ? 'Local Wi-Fi LAN Lobby'
-                      : 'Solo Workshop Hub'}
+                {isOfflineHost
+                  ? `Offline Wi-Fi Room ${roomCode}`
+                  : isOfflinePeer
+                    ? `Joined Offline Wi-Fi ${roomCode}`
+                    : isRtcHost
+                      ? `Hosting Online Room ${roomCode}`
+                      : isRtcPeer
+                        ? `Joined Online Room ${roomCode}`
+                        : isLanRoom
+                          ? `Offline LAN Room ${roomCode}`
+                          : connectionMode === 'lan'
+                            ? 'Local Wi-Fi LAN Lobby'
+                            : 'Solo Workshop Hub'}
               </div>
               <div className="text-xs sm:text-sm font-bold text-amber-50">
                 Walk into the Brass Service Lift to start!
@@ -119,7 +138,7 @@ export const LobbyHUD: React.FC = () => {
             <span>
               Players:{' '}
               <strong className="text-amber-100">
-                {snapshot.players.filter((p) => !p.isBot).length}
+                {humanCount}/{MAX_PARTY_SIZE}
               </strong>
             </span>
             <span>
@@ -137,6 +156,18 @@ export const LobbyHUD: React.FC = () => {
 
         {/* Right Top: Room Code / QR Join Card + Showcase / Audio / Settings */}
         <div className="pointer-events-auto flex items-start gap-1.5 sm:gap-2">
+          {isOfflineHost && (
+            <button
+              type="button"
+              onClick={() => setOfflinePairingOpen(true)}
+              className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#081512] font-black text-xs inline-flex items-center gap-1.5 shadow-lg"
+              title="Open Offline Wi-Fi QR Pairing for Devices 2-4"
+            >
+              <QrCode className="w-4 h-4" />
+              <span>Pair Wi-Fi Device ({humanCount}/{MAX_PARTY_SIZE})</span>
+            </button>
+          )}
+
           {(isRtcHost || connectionMode === 'lan') && (
             <div className="hidden md:flex items-center gap-3 rounded-2xl bg-[#1a1310]/92 border border-sky-400/40 p-2.5 backdrop-blur-md shadow-xl">
               <div className="p-1.5 bg-white rounded-xl">
@@ -145,7 +176,11 @@ export const LobbyHUD: React.FC = () => {
               <div className="text-left max-w-[185px]">
                 <div className="flex items-center gap-1 text-[11px] font-bold text-sky-300 uppercase">
                   {isRtcHost ? <Radio className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5" />}
-                  {isRtcHost ? `Room: ${roomCode} (${rtcPeerCount} guests)` : 'Join on Wi-Fi'}
+                  {isRtcHost
+                    ? `Room: ${roomCode} (${rtcPeerCount} guests)`
+                    : isLanRoom
+                      ? `LAN Room: ${roomCode}`
+                      : 'Join on Wi-Fi'}
                 </div>
                 <div className="text-[10px] font-mono text-amber-100 break-all mt-0.5 line-clamp-2">
                   {joinShareTarget}
@@ -155,7 +190,7 @@ export const LobbyHUD: React.FC = () => {
                   className="mt-1 inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-200 font-bold"
                 >
                   {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                  {copied ? 'Copied!' : isRtcHost ? 'Copy Invite Link' : 'Copy URL'}
+                  {copied ? 'Copied!' : isRtcHost || isLanRoom ? 'Copy Invite Link' : 'Copy URL'}
                 </button>
               </div>
             </div>
@@ -169,7 +204,7 @@ export const LobbyHUD: React.FC = () => {
               title="Copy Join Link"
             >
               {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{isRtcHost ? roomCode : 'Wi-Fi'}</span>
+              <span>{roomCode ? roomCode : 'Wi-Fi'}</span>
             </button>
           )}
 
@@ -270,12 +305,18 @@ export const LobbyHUD: React.FC = () => {
                   {[0, 1, 2, 3].map((n) => (
                     <button
                       key={n}
+                      disabled={n > maxBots}
                       onClick={() => setBots(n)}
-                      className={`w-7 h-7 rounded-lg font-bold transition ${
+                      className={`w-7 h-7 rounded-lg font-bold transition disabled:opacity-30 disabled:cursor-not-allowed ${
                         snapshot.botCount === n
                           ? 'bg-emerald-500 text-black'
                           : 'bg-black/40 text-amber-200 hover:bg-black/60'
                       }`}
+                      title={
+                        n > maxBots
+                          ? `Party capped at ${MAX_PARTY_SIZE} (${humanCount} humans already joined)`
+                          : `Set ${n} AI bots`
+                      }
                     >
                       {n}
                     </button>

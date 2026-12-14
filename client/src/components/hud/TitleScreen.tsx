@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Camera,
   ChevronDown,
   ChevronUp,
   Eye,
   Play,
+  QrCode,
   Radio,
   Server,
   Settings,
@@ -23,8 +25,12 @@ export const TitleScreen: React.FC = () => {
   const clearConnectionError = useGameStore((s) => s.clearConnectionError);
   const fetchLanInfo = useGameStore((s) => s.fetchLanInfo);
   const connectAndJoin = useGameStore((s) => s.connectAndJoin);
+  const hostLanRoom = useGameStore((s) => s.hostLanRoom);
+  const joinLanRoom = useGameStore((s) => s.joinLanRoom);
   const hostWebRtcRoom = useGameStore((s) => s.hostWebRtcRoom);
   const joinWebRtcRoom = useGameStore((s) => s.joinWebRtcRoom);
+  const hostOfflineQrRoom = useGameStore((s) => s.hostOfflineQrRoom);
+  const openOfflineGuestModal = useGameStore((s) => s.openOfflineGuestModal);
   const connectToLanServer = useGameStore((s) => s.connectToLanServer);
   const setHasActiveFormInput = useGameStore((s) => s.setHasActiveFormInput);
   const setSettingsOpen = useGameStore((s) => s.setSettingsOpen);
@@ -132,6 +138,22 @@ export const TitleScreen: React.FC = () => {
           </div>
         )}
 
+        {/* One-tap join banner when opened via ?room=XXXX QR link */}
+        {roomInput.trim().length >= 4 && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              lanInfo
+                ? joinLanRoom(roomInput, name)
+                : joinWebRtcRoom(roomInput, name)
+            }
+            className="mt-3 w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-[#081512] font-black text-xs sm:text-sm shadow-lg"
+          >
+            Join Room {roomInput.trim()} ({lanInfo ? 'Offline LAN Wi-Fi' : 'Co-Op Invite'})
+          </button>
+        )}
+
         {/* Primary Launch Actions */}
         <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <button
@@ -149,50 +171,121 @@ export const TitleScreen: React.FC = () => {
             className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold shadow-lg shadow-emerald-950/40 transition active:scale-95 text-sm"
           >
             <Users className="w-4 h-4" />
-            {lanInfo ? 'Join LAN Lobby' : 'Workshop Lobby'}
+            {lanInfo ? 'Join Main LAN Lobby' : 'Workshop Lobby'}
           </button>
         </div>
 
-        {/* Browser-Hosted Co-Op Room (Works everywhere including GitHub Pages & PWA!) */}
-        <div className="mt-4 rounded-2xl bg-black/35 border border-sky-400/30 p-3 text-left">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-black text-sky-300 uppercase tracking-wider">
-              <Radio className="w-3.5 h-3.5" /> Wi-Fi / Online Co-Op Room
+        {/* 100% Internetless Wi-Fi Co-Op Room (Up to 4 Devices) */}
+        <div className="mt-4 rounded-2xl bg-black/35 border border-emerald-400/35 p-3 text-left space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-300 uppercase tracking-wider">
+              <Wifi className="w-3.5 h-3.5" />
+              {lanInfo ? 'Offline Wi-Fi LAN Room' : 'Offline Wi-Fi Room (QR Pair)'}
             </span>
-            <span className="text-[10px] text-amber-200/60">No server needed</span>
+            <span className="text-[10px] text-emerald-200/75 font-semibold">
+              No Internet • Up to 4 Devices
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-            <button
-              disabled={busy}
-              onClick={() => hostWebRtcRoom(name)}
-              className="sm:col-span-6 py-2.5 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-[#0c161d] font-black text-xs inline-flex items-center justify-center gap-1.5 transition"
-            >
-              <Wifi className="w-4 h-4" />
-              Host Room (Get Code + QR)
-            </button>
-
-            <div className="sm:col-span-6 flex gap-1.5">
-              <input
-                type="text"
-                maxLength={6}
-                value={roomInput}
-                onFocus={() => setHasActiveFormInput(true)}
-                onBlur={() => setHasActiveFormInput(false)}
-                onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
-                placeholder="CODE"
-                className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-black/55 border border-sky-400/35 text-amber-50 placeholder-amber-200/35 font-mono font-bold text-xs tracking-widest uppercase focus:outline-none focus:border-sky-300"
-              />
+          {lanInfo ? (
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
               <button
-                disabled={busy || roomInput.trim().length < 4}
-                onClick={() => joinWebRtcRoom(roomInput, name)}
-                className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black font-black text-xs shrink-0"
+                type="button"
+                disabled={busy}
+                onClick={() => hostLanRoom(name)}
+                className="sm:col-span-6 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#081512] font-black text-xs inline-flex items-center justify-center gap-1.5 transition"
               >
-                Join
+                <QrCode className="w-4 h-4" />
+                Host LAN Room (Code + QR)
+              </button>
+
+              <div className="sm:col-span-6 flex gap-1.5">
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={roomInput}
+                  onFocus={() => setHasActiveFormInput(true)}
+                  onBlur={() => setHasActiveFormInput(false)}
+                  onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+                  placeholder="CODE"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-black/55 border border-emerald-400/35 text-amber-50 placeholder-amber-200/35 font-mono font-bold text-xs tracking-widest uppercase focus:outline-none focus:border-emerald-300"
+                />
+                <button
+                  type="button"
+                  disabled={busy || roomInput.trim().length < 4}
+                  onClick={() => joinLanRoom(roomInput, name)}
+                  className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-black font-black text-xs shrink-0"
+                >
+                  Join
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void hostOfflineQrRoom(name)}
+                className="py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#081512] font-black text-xs inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <QrCode className="w-4 h-4" />
+                Host Offline QR Room
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openOfflineGuestModal(name)}
+                className="py-2.5 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-60 text-white font-black text-xs inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Camera className="w-4 h-4" />
+                Join Offline QR
               </button>
             </div>
-          </div>
+          )}
         </div>
+
+        {/* Online Co-Op Room (Needs Internet Signaling for 4-Letter Code across anywhere) */}
+        {!lanInfo && (
+          <div className="mt-2.5 rounded-2xl bg-black/30 border border-sky-400/25 p-3 text-left">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-black text-sky-300 uppercase tracking-wider">
+                <Radio className="w-3.5 h-3.5" /> Online Co-Op Room
+              </span>
+              <span className="text-[10px] text-amber-200/60">Needs Internet</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <button
+                disabled={busy}
+                onClick={() => hostWebRtcRoom(name)}
+                className="sm:col-span-6 py-2 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-[#0c161d] font-black text-xs inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Wifi className="w-4 h-4" />
+                Host Online Code
+              </button>
+
+              <div className="sm:col-span-6 flex gap-1.5">
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={roomInput}
+                  onFocus={() => setHasActiveFormInput(true)}
+                  onBlur={() => setHasActiveFormInput(false)}
+                  onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+                  placeholder="CODE"
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-black/55 border border-sky-400/35 text-amber-50 placeholder-amber-200/35 font-mono font-bold text-xs tracking-widest uppercase focus:outline-none focus:border-sky-300"
+                />
+                <button
+                  disabled={busy || roomInput.trim().length < 4}
+                  onClick={() => joinWebRtcRoom(roomInput, name)}
+                  className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black font-black text-xs shrink-0"
+                >
+                  Join
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Optional Local LAN Node.js Server Connector */}
         <div className="mt-2.5 text-left">

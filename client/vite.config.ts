@@ -1,9 +1,51 @@
-import { defineConfig } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+function offlineAssetsManifestPlugin(): Plugin {
+  let outDir = 'dist';
+  return {
+    name: 'winding-works-offline-manifest',
+    configResolved(config) {
+      outDir = config.build.outDir || 'dist';
+    },
+    closeBundle() {
+      const distRoot = path.resolve(process.cwd(), outDir);
+      if (!fs.existsSync(distRoot)) return;
+      const assets: string[] = [];
+      const walk = (dir: string) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            walk(full);
+          } else {
+            const rel = path.relative(distRoot, full).replace(/\\/g, '/');
+            if (
+              rel.endsWith('.map') ||
+              rel === 'version.json' ||
+              rel === 'sw.js' ||
+              rel === 'offline-assets.json'
+            ) {
+              continue;
+            }
+            assets.push(`./${rel}`);
+          }
+        }
+      };
+      walk(distRoot);
+      assets.sort();
+      fs.writeFileSync(
+        path.join(distRoot, 'offline-assets.json'),
+        JSON.stringify({ generatedAt: new Date().toISOString(), assets }, null, 2)
+      );
+    },
+  };
+}
 
 export default defineConfig({
   base: './',
-  plugins: [react()],
+  plugins: [react(), offlineAssetsManifestPlugin()],
   server: {
     port: 5173,
     proxy: {
@@ -32,7 +74,7 @@ export default defineConfig({
           ) {
             return 'r3f';
           }
-          if (id.includes('peerjs')) {
+          if (id.includes('peerjs') || id.includes('jsqr')) {
             return 'rtc';
           }
           if (

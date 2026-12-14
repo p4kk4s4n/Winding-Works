@@ -24,6 +24,12 @@ import type {
 import { soundEngine } from '../audio/soundEngine';
 import { LocalGameEngine } from '../engine/LocalGameEngine';
 import {
+  OfflineQrRtcGuest,
+  OfflineQrRtcHost,
+  OfflineSlotId,
+  OfflineSlotSummary,
+} from '../network/OfflineQrRtcManager';
+import {
   WebRtcHostSession,
   WebRtcPeerClient,
   generateRoomCode,
@@ -36,9 +42,23 @@ import {
   saveProgression,
 } from '../utils/progression';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 
-export type ConnectionMode = 'solo' | 'lan' | 'webrtc_host' | 'webrtc_peer';
+export type ConnectionMode =
+  | 'solo'
+  | 'lan'
+  | 'webrtc_host'
+  | 'webrtc_peer'
+  | 'offline_rtc_host'
+  | 'offline_rtc_peer';
+
+function isLocalHostConnection(mode: ConnectionMode): boolean {
+  return mode === 'solo' || mode === 'webrtc_host' || mode === 'offline_rtc_host';
+}
+
+function isPeerRtcConnection(mode: ConnectionMode): boolean {
+  return mode === 'webrtc_peer' || mode === 'offline_rtc_peer';
+}
 
 export function isTouchOrMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -154,6 +174,16 @@ interface GameStoreState {
   localEngine: LocalGameEngine | null;
   rtcHost: WebRtcHostSession | null;
   rtcPeer: WebRtcPeerClient | null;
+  offlineHost: OfflineQrRtcHost | null;
+  offlineGuest: OfflineQrRtcGuest | null;
+  offlinePairingOpen: boolean;
+  offlinePairingRole: 'host' | 'guest';
+  offlineInviteToken: string | null;
+  offlineReplyToken: string | null;
+  offlineActiveSlot: OfflineSlotId | null;
+  offlineSlots: OfflineSlotSummary[];
+  offlineBusy: boolean;
+  offlineModalError: string | null;
   connectionMode: ConnectionMode;
   roomCode: string | null;
   roomShareUrl: string | null;
@@ -197,8 +227,16 @@ interface GameStoreState {
   lastRunReward: RunRewardBreakdown | null;
 
   connectAndJoin: (name: string, soloQuickTest: boolean) => void;
+  hostLanRoom: (name: string, serverUrl?: string) => void;
+  joinLanRoom: (roomCode: string, name: string, serverUrl?: string) => void;
   hostWebRtcRoom: (name: string) => void;
   joinWebRtcRoom: (roomCode: string, name: string) => void;
+  hostOfflineQrRoom: (name: string) => Promise<void>;
+  prepareNextOfflineInvite: (slotId?: OfflineSlotId) => Promise<void>;
+  applyOfflineGuestReply: (rawToken: string) => Promise<void>;
+  openOfflineGuestModal: (name: string) => void;
+  acceptOfflineHostInvite: (rawToken: string, name: string) => Promise<void>;
+  setOfflinePairingOpen: (open: boolean) => void;
   connectToLanServer: (serverUrl: string, name: string, soloQuickTest?: boolean) => void;
   disconnectSession: () => void;
   setCustomLanUrl: (url: string) => void;
@@ -298,11 +336,26 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     state.localEngine?.stop();
     state.rtcHost?.destroy();
     state.rtcPeer?.destroy();
+    state.offlineHost?.destroy();
+    state.offlineGuest?.destroy();
     set({
       socket: null,
       localEngine: null,
       rtcHost: null,
       rtcPeer: null,
+      offlineHost: null,
+      offlineGuest: null,
+      offlinePairingOpen: false,
+      offlineInviteToken: null,
+      offlineReplyToken: null,
+      offlineActiveSlot: null,
+      offlineSlots: [
+        { slotId: 2, status: 'empty' },
+        { slotId: 3, status: 'empty' },
+        { slotId: 4, status: 'empty' },
+      ],
+      offlineBusy: false,
+      offlineModalError: null,
       roomCode: null,
       roomShareUrl: null,
       rtcPeerCount: 0,
@@ -349,11 +402,148 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     });
   };
 
+  const connectLanRoomSession = (
+    action: 'host' | 'join',
+    cleanName: string,
+    roomCodeInput?: string,
+    serverUrl?: string
+  ) => {
+    const cleanCode = (roomCodeInput ?? '').trim().toUpperCase();
+    cleanupConnections();
+    const target = serverUrl?.trim();
+    set({
+      connectingStatus:
+        action === 'host'
+          ? 'Creating Offline LAN Room...'
+          : `Joining Offline LAN Room ${cleanCode}...`,
+      connectionError: null,
+    });
+
+    const socket = target
+      ? io(target, {
+          transports: ['websocket', 'polling'],
+          reconnectionAttempts: 2,
+          timeout: 5000,
+        })
+      : io({
+          transports: ['websocket', 'polling'],
+          reconnectionAttempts: 2,
+          timeout: 5000,
+        });
+
+    let settled = false;
+    const failTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        socket.disconnect();
+        set({
+          socket: null,
+          connectingStatus: null,
+          connectionError:
+            action === 'host'
+              ? 'LAN server did not respond. Try Offline Wi-Fi QR Room instead!'
+              : `Timed out joining LAN Room ${cleanCode}.`,
+        });
+      }
+    }, 5000);
+
+    socket.on('connect', () => {
+      if (action === 'host') {
+        socket.emit('room:host', { name: cleanName, characterId: 'pip' });
+      } else {
+        socket.emit('room:join', {
+          roomCode: cleanCode,
+          name: cleanName,
+          characterId: 'pip',
+        });
+      }
+    });
+
+    socket.on(
+      'room:joined',
+      (payload: { roomCode: string; shareUrl: string; isHost: boolean }) => {
+        settled = true;
+        window.clearTimeout(failTimer);
+        set({
+          connected: true,
+          offlineMode: false,
+          connectionMode: 'lan',
+          myId: socket.id ?? null,
+          joined: true,
+          roomCode: payload.roomCode,
+          roomShareUrl: payload.shareUrl,
+          connectingStatus: null,
+          connectionError: null,
+        });
+      }
+    );
+
+    socket.on('room:error', (payload: { message?: string }) => {
+      settled = true;
+      window.clearTimeout(failTimer);
+      socket.disconnect();
+      set({
+        socket: null,
+        joined: false,
+        connectingStatus: null,
+        connectionError:
+          payload?.message ||
+          (action === 'host'
+            ? 'Could not host LAN room.'
+            : `Unable to join LAN Room ${cleanCode}.`),
+      });
+    });
+
+    socket.on('connect_error', (err) => {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(failTimer);
+        socket.disconnect();
+        set({
+          socket: null,
+          connectingStatus: null,
+          connectionError: `LAN room error (${err?.message || 'unreachable'}).`,
+        });
+      }
+    });
+
+    socket.on('disconnect', () => set({ connected: false }));
+    socket.on('game:layout', (payload: { layout: FloorLayout }) => {
+      if (payload?.layout) applyLayout(payload.layout);
+    });
+    socket.on('game:snapshot', (snap: GameSnapshot) => applySnapshot(snap));
+    socket.on('game:skillCheck', (prompt: SkillCheckPrompt) => {
+      set({ activeSkillCheck: prompt, skillCheckFeedback: null });
+    });
+    socket.on('game:sound', (payload: SoundEventPayload) => {
+      soundEngine.playEvent(payload.type);
+    });
+    socket.on('game:pickupNotice', (payload: { label?: string }) => {
+      showPickupToast(payload?.label);
+    });
+
+    set({ socket });
+  };
+
   return {
     socket: null,
     localEngine: null,
     rtcHost: null,
     rtcPeer: null,
+    offlineHost: null,
+    offlineGuest: null,
+    offlinePairingOpen: false,
+    offlinePairingRole: 'host',
+    offlineInviteToken: null,
+    offlineReplyToken: null,
+    offlineActiveSlot: null,
+    offlineSlots: [
+      { slotId: 2, status: 'empty' },
+      { slotId: 3, status: 'empty' },
+      { slotId: 4, status: 'empty' },
+    ],
+    offlineBusy: false,
+    offlineModalError: null,
     connectionMode: 'solo',
     roomCode: null,
     roomShareUrl: null,
@@ -522,6 +712,12 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       socket.on('game:pickupNotice', (payload: { label?: string }) => {
         showPickupToast(payload?.label);
       });
+      socket.on('room:error', (payload: { message?: string }) => {
+        set({
+          connectionError: payload?.message || 'Unable to join LAN lobby.',
+          connectingStatus: null,
+        });
+      });
 
       set({ socket });
     },
@@ -611,11 +807,39 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       socket.on('game:pickupNotice', (payload: { label?: string }) => {
         showPickupToast(payload?.label);
       });
+      socket.on('room:error', (payload: { message?: string }) => {
+        set({
+          connectionError: payload?.message || 'Unable to join LAN lobby.',
+          connectingStatus: null,
+        });
+      });
 
       set({ socket });
     },
 
+    hostLanRoom: (name: string, serverUrl?: string) => {
+      soundEngine.unlock();
+      connectLanRoomSession('host', getSafePlayerName(name), undefined, serverUrl);
+    },
+
+    joinLanRoom: (roomCode: string, name: string, serverUrl?: string) => {
+      soundEngine.unlock();
+      if (roomCode.trim().length < 4) {
+        set({ connectionError: 'Enter a 4-letter Room Code from the host.' });
+        return;
+      }
+      connectLanRoomSession('join', getSafePlayerName(name), roomCode, serverUrl);
+    },
+
     hostWebRtcRoom: (name: string) => {
+      if (get().lanInfo) {
+        get().hostLanRoom(name);
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        void get().hostOfflineQrRoom(name);
+        return;
+      }
       soundEngine.unlock();
       const cleanName = getSafePlayerName(name);
       cleanupConnections();
@@ -692,6 +916,10 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     joinWebRtcRoom: (roomCode: string, name: string) => {
+      if (get().lanInfo) {
+        get().joinLanRoom(roomCode, name);
+        return;
+      }
       soundEngine.unlock();
       const cleanCode = roomCode.trim().toUpperCase();
       if (cleanCode.length < 4) {
@@ -757,13 +985,230 @@ export const useGameStore = create<GameStoreState>((set, get) => {
       set({ rtcPeer: peerClient });
     },
 
+    hostOfflineQrRoom: async (name: string) => {
+      soundEngine.unlock();
+      const cleanName = getSafePlayerName(name);
+      cleanupConnections();
+      const code = generateRoomCode();
+      set({
+        offlineBusy: true,
+        offlineModalError: null,
+        connectionError: null,
+      });
+
+      let offlineHostRef: OfflineQrRtcHost | null = null;
+      const engine = new LocalGameEngine(
+        {
+          onLayout: (layout, hash) => {
+            applyLayout(layout);
+            offlineHostRef?.broadcastLayout(layout, hash);
+          },
+          onSnapshot: (snap) => {
+            applySnapshot(snap);
+            offlineHostRef?.broadcastSnapshot(snap);
+          },
+          onSkillCheck: (targetId, prompt) => {
+            if (targetId === 'local-player') {
+              set({ activeSkillCheck: prompt, skillCheckFeedback: null });
+            } else {
+              offlineHostRef?.sendSkillCheck(targetId, prompt);
+            }
+          },
+          onSound: (payload) => {
+            soundEngine.playEvent(payload.type);
+            offlineHostRef?.broadcastSound(payload);
+          },
+          onPickupNotice: (targetId, label) => {
+            if (targetId === 'local-player') {
+              showPickupToast(label);
+            } else {
+              offlineHostRef?.sendPickupNotice(targetId, label);
+            }
+          },
+        },
+        cleanName,
+        false
+      );
+
+      offlineHostRef = new OfflineQrRtcHost(
+        engine,
+        code,
+        (slots, guestCount) => {
+          set({ offlineSlots: slots, rtcPeerCount: guestCount });
+        },
+        (_slotId, guestName) => {
+          soundEngine.playSkillGood();
+          showPickupToast(`${guestName} paired over Wi-Fi!`);
+          const nextSlot = offlineHostRef?.getNextPairableSlotId() ?? null;
+          if (nextSlot) {
+            void get().prepareNextOfflineInvite(nextSlot);
+          } else {
+            set({ offlineInviteToken: null, offlineActiveSlot: null });
+          }
+        }
+      );
+
+      set({
+        localEngine: engine,
+        offlineHost: offlineHostRef,
+        connectionMode: 'offline_rtc_host',
+        offlineMode: false,
+        connected: true,
+        myId: 'local-player',
+        joined: true,
+        roomCode: code,
+        offlinePairingOpen: true,
+        offlinePairingRole: 'host',
+        offlineSlots: offlineHostRef.getSlotSummaries(),
+      });
+
+      await get().prepareNextOfflineInvite(2);
+    },
+
+    prepareNextOfflineInvite: async (slotId?: OfflineSlotId) => {
+      const host = get().offlineHost;
+      if (!host) return;
+      set({ offlineBusy: true, offlineModalError: null });
+      try {
+        const res = await host.prepareSlotInvite(slotId);
+        set({
+          offlineInviteToken: res.inviteToken,
+          offlineActiveSlot: res.slotId,
+          offlineSlots: host.getSlotSummaries(),
+          offlineBusy: false,
+        });
+      } catch (err) {
+        set({
+          offlineBusy: false,
+          offlineModalError:
+            err instanceof Error ? err.message : 'Failed to prepare invite QR.',
+        });
+      }
+    },
+
+    applyOfflineGuestReply: async (rawToken: string) => {
+      const host = get().offlineHost;
+      if (!host) return;
+      set({ offlineBusy: true, offlineModalError: null });
+      try {
+        await host.acceptGuestReply(rawToken);
+        set({
+          offlineSlots: host.getSlotSummaries(),
+          rtcPeerCount: host.getConnectedGuestCount(),
+          offlineBusy: false,
+        });
+      } catch (err) {
+        set({
+          offlineBusy: false,
+          offlineModalError:
+            err instanceof Error ? err.message : 'Could not pair guest device.',
+        });
+      }
+    },
+
+    openOfflineGuestModal: (name: string) => {
+      soundEngine.unlock();
+      const cleanName = getSafePlayerName(name);
+      cleanupConnections();
+      const guest = new OfflineQrRtcGuest(cleanName, 'pip', {
+        onConnected: (assignedId, roomCode) => {
+          set({
+            connected: true,
+            offlineMode: false,
+            connectionMode: 'offline_rtc_peer',
+            myId: assignedId,
+            joined: true,
+            roomCode,
+            offlinePairingOpen: false,
+            offlineReplyToken: null,
+            offlineBusy: false,
+            offlineModalError: null,
+          });
+          soundEngine.playSkillGood();
+        },
+        onMessage: (msg) => {
+          switch (msg.type) {
+            case 'layout':
+              applyLayout(msg.layout);
+              break;
+            case 'snapshot':
+              applySnapshot(msg.snapshot);
+              break;
+            case 'skillCheck':
+              set({ activeSkillCheck: msg.prompt, skillCheckFeedback: null });
+              break;
+            case 'sound':
+              soundEngine.playEvent(msg.sound.type);
+              break;
+            case 'pickupNotice':
+              showPickupToast(msg.label);
+              break;
+          }
+        },
+        onError: (reason) => {
+          set({
+            offlineBusy: false,
+            offlineReplyToken: null,
+            offlineModalError: reason,
+            connectionError: reason,
+          });
+        },
+        onClose: () => {
+          set({
+            connected: false,
+            connectionError: 'Host closed the Offline Wi-Fi Room.',
+          });
+        },
+      });
+
+      set({
+        offlineGuest: guest,
+        offlinePairingOpen: true,
+        offlinePairingRole: 'guest',
+        offlineReplyToken: null,
+        offlineModalError: null,
+        connectionError: null,
+      });
+    },
+
+    acceptOfflineHostInvite: async (rawToken: string, name: string) => {
+      const cleanName = getSafePlayerName(name);
+      if (!get().offlineGuest) {
+        get().openOfflineGuestModal(cleanName);
+      }
+      const guest = get().offlineGuest;
+      if (!guest) return;
+
+      set({ offlineBusy: true, offlineModalError: null });
+      try {
+        const res = await guest.acceptHostInvite(rawToken);
+        set({
+          offlineReplyToken: res.answerToken,
+          roomCode: res.roomCode,
+          offlineBusy: false,
+        });
+      } catch (err) {
+        set({
+          offlineBusy: false,
+          offlineModalError:
+            err instanceof Error ? err.message : 'Invalid Host Invite QR code.',
+        });
+      }
+    },
+
+    setOfflinePairingOpen: (open: boolean) =>
+      set({ offlinePairingOpen: open, offlineModalError: null }),
+
     setCharacter: (charId) => {
-      const { progression, connectionMode, localEngine, socket, rtcPeer } = get();
+      const { progression, connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
       if (!progression.unlockedCharacters.includes(charId)) return;
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.setCharacter(charId);
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'setCharacter', characterId: charId });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'setCharacter',
+          characterId: charId,
+        });
       } else {
         socket?.emit('player:setCharacter', charId);
       }
@@ -787,8 +1232,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     toggleTrinket: (trinketId) => {
-      const { progression, equippedTrinkets, connectionMode, localEngine, socket, rtcPeer } =
-        get();
+      const {
+        progression,
+        equippedTrinkets,
+        connectionMode,
+        localEngine,
+        socket,
+        rtcPeer,
+        offlineGuest,
+      } = get();
       if (!progression.unlockedTrinkets.includes(trinketId)) return;
       let next: TrinketId[];
       if (equippedTrinkets.includes(trinketId)) {
@@ -799,10 +1251,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
         next = [equippedTrinkets[1], trinketId];
       }
       set({ equippedTrinkets: next });
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.setTrinkets(next);
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'setTrinkets', trinkets: next });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'setTrinkets',
+          trinkets: next,
+        });
       } else {
         socket?.emit('player:setTrinkets', next);
       }
@@ -846,7 +1301,7 @@ export const useGameStore = create<GameStoreState>((set, get) => {
 
     setBots: (count) => {
       const { connectionMode, localEngine, socket } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.setBots(count);
       } else if (connectionMode === 'lan') {
         socket?.emit('lobby:setBots', count);
@@ -855,33 +1310,41 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     sendInput: (input) => {
-      const { connectionMode, localEngine, socket, rtcPeer } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      const { connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.setInput(input);
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'input', input });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'input',
+          input,
+        });
       } else {
         socket?.emit('player:input', input);
       }
     },
 
     triggerAbility: () => {
-      const { connectionMode, localEngine, socket, rtcPeer } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      const { connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.activateAbility();
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'ability' });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'ability',
+        });
       } else {
         socket?.emit('player:ability');
       }
     },
 
     useItem: (slotIndex) => {
-      const { connectionMode, localEngine, socket, rtcPeer } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      const { connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.useItem(slotIndex);
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'useItem', slotIndex });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'useItem',
+          slotIndex,
+        });
       } else {
         socket?.emit('player:useItem', slotIndex);
       }
@@ -890,11 +1353,15 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     submitSkillCheck: (result) => {
       const prompt = get().activeSkillCheck;
       if (!prompt) return;
-      const { connectionMode, localEngine, socket, rtcPeer } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      const { connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.submitSkillCheck(prompt.id, result);
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'skillCheckResult', id: prompt.id, result });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'skillCheckResult',
+          id: prompt.id,
+          result,
+        });
       } else {
         socket?.emit('player:skillCheckResult', { id: prompt.id, result });
       }
@@ -905,11 +1372,14 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     castVote: (perkId) => {
-      const { connectionMode, localEngine, socket, rtcPeer } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      const { connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.castVote(perkId);
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'vote', perkId });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'vote',
+          perkId,
+        });
       } else {
         socket?.emit('vote:cast', perkId);
       }
@@ -917,22 +1387,27 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     buyShopItem: (itemId) => {
-      const { connectionMode, localEngine, socket, rtcPeer } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      const { connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.buyShopItem(itemId);
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'shopBuy', itemId });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'shopBuy',
+          itemId,
+        });
       } else {
         socket?.emit('shop:buy', itemId);
       }
     },
 
     markShopReady: () => {
-      const { connectionMode, localEngine, socket, rtcPeer } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      const { connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.markShopReady();
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'shopReady' });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'shopReady',
+        });
       } else {
         socket?.emit('shop:ready');
       }
@@ -940,11 +1415,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
     },
 
     returnToLobby: () => {
-      const { connectionMode, localEngine, socket, rtcPeer } = get();
-      if (connectionMode === 'solo' || connectionMode === 'webrtc_host') {
+      const { connectionMode, localEngine, socket, rtcPeer, offlineGuest } = get();
+      if (isLocalHostConnection(connectionMode)) {
         localEngine?.returnToLobby();
-      } else if (connectionMode === 'webrtc_peer') {
-        rtcPeer?.send({ type: 'returnLobby' });
+      } else if (isPeerRtcConnection(connectionMode)) {
+        (connectionMode === 'offline_rtc_peer' ? offlineGuest : rtcPeer)?.send({
+          type: 'returnLobby',
+        });
       } else {
         socket?.emit('game:returnLobby');
       }
@@ -1045,8 +1522,13 @@ export const useGameStore = create<GameStoreState>((set, get) => {
           `https://raw.githubusercontent.com/p4kk4s4n/Winding-Works/main/version.json?t=${Date.now()}`,
         ];
         for (const url of urls) {
+          const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 4000) : null;
           try {
-            const res = await fetch(url, { cache: 'no-store' });
+            const res = await fetch(url, {
+              cache: 'no-store',
+              signal: ctrl?.signal,
+            });
             if (res.ok) {
               const data = (await res.json()) as { version?: string };
               if (data.version && isNewerSemVer(data.version, latest)) {
@@ -1055,6 +1537,8 @@ export const useGameStore = create<GameStoreState>((set, get) => {
             }
           } catch {
             // Remote GitHub check may be offline on isolated LAN; ignore gracefully
+          } finally {
+            if (timer !== null) window.clearTimeout(timer);
           }
         }
         const newer = isNewerSemVer(latest, get().installedVersion);

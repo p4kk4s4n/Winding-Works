@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "releasedAt": "2026-12-03T03:00:00Z",
+  "version": "1.2.1",
+  "releasedAt": "2026-12-14T14:45:00Z",
   "repo": "p4kk4s4n/Winding-Works",
-  "notes": "Hide local player nametag, Dual-Mode WebRTC Room & LAN Wi-Fi hosting, x1000 economy with Keepsake unlocks & Research milestones, 4x polygon models with 2 variants per character."
+  "notes": "100% Internetless Wi-Fi 4-device Co-Op rooms (Serverless 2-step QR WebRTC pairing + full PWA precache, plus multi-room 4-letter LAN Room Codes) and 4-player auto-bot party cap."
 }
